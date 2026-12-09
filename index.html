@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cayley Glider — Whole-Earth Sailplane Simulator</title>
+<meta name="description" content="Whole-Earth 3D sailplane simulator with 240 Hz lifting-line vortex physics, sub-meter satellite terrain, thermals, ridge & wave lift, aerotow, winch launch, and native DIY cockpit hardware + iPad instrument panel support.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="load"></div>
+
+<section id="menu" aria-label="Flight configuration">
+  <div class="brand">
+    <h1>Glider</h1>
+    <p class="lead">Whole-Earth sailplane simulator · 240 Hz vortex wing · Native ASK 21 cockpit &amp; iPad bezel link</p>
+  </div>
+
+  <div class="setup-panel">
+    <div class="field">
+      <button id="planeBtn" class="place" type="button">
+        <span id="planeName">Schleicher ASK 21</span>
+        <em id="planeRole">34:1 · 17 m</em>
+      </button>
+      <div id="planeList" class="popover" hidden>
+        <div id="planeGrid"></div>
+      </div>
+    </div>
+
+    <div class="field">
+      <button id="airportBtn" class="place" type="button">
+        <span id="airportName">Sion</span>
+        <em id="airportId">LSGS</em>
+      </button>
+      <div id="airportList" class="popover" hidden>
+        <div class="search-bar">
+          <input id="icao" placeholder="Search any peak, valley, city, ICAO, or lat, lon…" spellcheck="false" autocomplete="off" aria-label="Search world location">
+          <button id="searchGo" type="button">Fly there</button>
+        </div>
+        <div id="placeResults" hidden></div>
+        <div id="airportGrid"></div>
+      </div>
+    </div>
+
+    <div class="rows">
+      <div class="row">
+        <span class="row-label">Launch</span>
+        <div class="seg" id="startSeg" data-key="start">
+          <button type="button" data-v="aerotow" class="on">Aerotow</button>
+          <button type="button" data-v="winch">Winch</button>
+          <button type="button" data-v="air">Soaring Aloft</button>
+          <button type="button" data-v="final">Final</button>
+        </div>
+      </div>
+
+      <div class="row">
+        <span class="row-label">Thermals</span>
+        <div class="seg" id="thermSeg" data-key="thermals">
+          <button type="button" data-v="classic" class="on">Classic</button>
+          <button type="button" data-v="booming">Booming</button>
+          <button type="button" data-v="weak">Gentle</button>
+          <button type="button" data-v="off">Still</button>
+        </div>
+      </div>
+
+      <div class="row">
+        <span class="row-label">Weather</span>
+        <div class="seg" id="wxSeg" data-key="weather">
+          <button type="button" data-v="fair" class="on">Fair Cu</button>
+          <button type="button" data-v="live">Live METAR</button>
+          <button type="button" data-v="clear">Blue</button>
+          <button type="button" data-v="wave">Foehn Wave</button>
+          <button type="button" data-v="overcast">Overcast</button>
+        </div>
+      </div>
+
+      <div class="row">
+        <span class="row-label">Sun &amp; Map</span>
+        <div class="seg-pair">
+          <div class="seg" id="timeSeg" data-key="time">
+            <button type="button" data-v="noon" class="on">Midday</button>
+            <button type="button" data-v="now">Live Time</button>
+            <button type="button" data-v="dawn">Morning</button>
+            <button type="button" data-v="dusk">Evening</button>
+          </div>
+          <span class="sep">·</span>
+          <div class="seg" id="imgSeg" data-key="imagery">
+            <button type="button" data-v="google3d">Google Earth 3D</button>
+            <button type="button" data-v="esri" class="on">Satellite HD</button>
+            <button type="button" data-v="sentinel">Sentinel-2</button>
+            <button type="button" data-v="topo">Topo</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <p id="metar"></p>
+
+    <div class="launch-actions">
+      <button id="fly" type="button">Launch Flight</button>
+      <button id="menuHwBtn" class="ghost-btn" type="button">Cockpit Controls &amp; iPad</button>
+    </div>
+  </div>
+</section>
+
+<div id="hud" hidden>
+  <div class="nums">
+    <span><b id="hIas">90</b><u id="uIas">km/h</u></span>
+    <span><b id="hAlt">1480</b><u id="uAlt">m</u></span>
+    <span><b id="hTe">+0.0</b><u id="uVs">m/s</u></span>
+    <span><b id="hLd">34</b><u>:1</u></span>
+    <span><b id="hHdg">067</b><u>°</u></span>
+  </div>
+  <div class="state" id="hState"></div>
+</div>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<div id="flightBar" hidden>
+  <button id="towBtn" class="pill-accent" type="button" hidden>Release Tow</button>
+  <button id="viewBtn" type="button" title="Switch view (1: 3D Cockpit, 2: Canopy-Only for iPad, 3: Chase, 4: Fly-By)">View: 3D Cockpit</button>
+  <button id="varioBtn" type="button" title="Toggle Total-Energy Audio Variometer (A)">Vario Audio: On</button>
+  <button id="hwBtn" type="button" title="Calibrate Pico stick, pedals, airbrake, force-feel &amp; iPad panel">Controls &amp; iPad</button>
+  <button id="faultsBtn" type="button">Faults</button>
+  <button id="keysBtn" type="button">Keys</button>
+</div>
+
+<aside id="hwDrawer" aria-label="Cockpit hardware and iPad panel setup" hidden>
+  <div class="drawer-head">
+    <h2>Cockpit Hardware &amp; World Setup</h2>
+    <button id="hwClose" class="close-btn" type="button" aria-label="Close hardware setup">Close</button>
+  </div>
+
+  <div class="hw-section" id="googleSection">
+    <div class="hw-row-between">
+      <strong>GPU Quality &amp; Google Earth 3D</strong>
+      <span id="googleBadge" class="status-pill">Keyless Mode</span>
+    </div>
+    <div class="hw-controls-grid hw-quality-grid">
+      <label class="ctrl-item ctrl-full">
+        <span>Graphics Preset (<b id="gpuInfoText">4K SSAA · Max LOD</b>)</span>
+        <select id="qualitySel">
+          <option value="ultra">Ultra · RTX 4090 (4K SSAA · LOD 4px · 2.2 GB VRAM)</option>
+          <option value="high">High · Native Retina (LOD 8px · 1.1 GB VRAM)</option>
+          <option value="balanced">Balanced · Efficiency (LOD 16px · 420 MB VRAM)</option>
+        </select>
+      </label>
+    </div>
+    <p id="googleQuotaInfo" class="hw-sub">Enable <code>Map Tiles API</code> in Google Cloud Console (1,000 free 3-hour sessions every month). Single-session lock reuses 1 request across all flights.</p>
+    <div class="key-bar">
+      <input id="googleKeyInput" type="password" placeholder="Paste Google Maps API key (AIza…)" spellcheck="false" autocomplete="off" aria-label="Google Maps Platform API Key">
+      <button id="googleSaveBtn" class="small-btn accent-btn" type="button">Enable 3D</button>
+      <button id="googleClearBtn" class="small-btn" type="button" title="Remove saved API key and use keyless Satellite HD">Clear</button>
+    </div>
+  </div>
+
+  <div class="hw-section">
+    <div class="hw-row-between">
+      <strong>Flight Controls (Pico 2 HID / USB Joystick)</strong>
+      <span id="padBadge" class="status-pill">Keyboard Mode</span>
+    </div>
+    <p id="padName" class="hw-sub">Move the stick or press a switch to activate USB controller. Pedals automatically disable auto-rudder.</p>
+
+    <div class="axis-list">
+      <div class="axis-row">
+        <span class="axis-name">Roll <em>GP0/1</em></span>
+        <div class="bar-track"><div id="barRoll" class="bar-fill center"></div></div>
+        <label class="inv-toggle"><input type="checkbox" id="invRoll"> Inv</label>
+      </div>
+      <div class="axis-row">
+        <span class="axis-name">Pitch <em>GP2/3</em></span>
+        <div class="bar-track"><div id="barPitch" class="bar-fill center"></div></div>
+        <label class="inv-toggle"><input type="checkbox" id="invPitch"> Inv</label>
+      </div>
+      <div class="axis-row">
+        <span class="axis-name">Rudder <em>GP4/5</em></span>
+        <div class="bar-track"><div id="barYaw" class="bar-fill center"></div></div>
+        <label class="inv-toggle"><input type="checkbox" id="invYaw"> Inv</label>
+      </div>
+      <div class="axis-row">
+        <span class="axis-name">Airbrake <em>GP6/7</em></span>
+        <div class="bar-track"><div id="barAb" class="bar-fill"></div></div>
+        <label class="inv-toggle"><input type="checkbox" id="invAb"> Inv</label>
+      </div>
+      <div class="axis-row">
+        <span class="axis-name">Wheel Brake <em>TPU</em></span>
+        <div class="bar-track"><div id="barWb" class="bar-fill warn"></div></div>
+        <span id="valWb" class="axis-val">0%</span>
+      </div>
+    </div>
+
+    <div class="btn-strip">
+      <span id="bInd0" class="btn-chip">B1 Brake Zone</span>
+      <span id="bInd1" class="btn-chip">B2 Trim Paddle (GP10)</span>
+      <span id="bInd2" class="btn-chip">B3 Tow Release (GP11)</span>
+      <span id="bInd3" class="btn-chip">B4 Gear / View (GP12)</span>
+      <span id="bInd4" class="btn-chip">B5 Aux / Ballast (GP13)</span>
+    </div>
+
+    <div class="hw-controls-grid">
+      <label class="ctrl-item">
+        <span>Deadzone (<b id="dzVal">2.5%</b>)</span>
+        <input type="range" id="dzRange" min="0" max="0.12" step="0.005" value="0.025">
+      </label>
+      <label class="ctrl-item">
+        <span>Rudder Assist</span>
+        <select id="assistSel">
+          <option value="auto">Auto (Off with Pedals)</option>
+          <option value="off">Manual Pedals Only</option>
+          <option value="on">Assisted Coordination</option>
+        </select>
+      </label>
+    </div>
+  </div>
+
+  <div class="hw-section">
+    <div class="hw-row-between">
+      <strong>Stick Force-Feel Servo (GP14 · 20 Hz)</strong>
+      <span id="feelBadge" class="status-pill">Idle</span>
+    </div>
+    <div class="axis-row">
+      <span class="axis-name">Stiffness <em>q</em></span>
+      <div class="bar-track"><div id="barFeel" class="bar-fill"></div></div>
+      <span id="valFeel" class="axis-val">0%</span>
+    </div>
+    <div class="hw-actions">
+      <button id="serialBtn" class="small-btn" type="button">Connect Pico WebSerial</button>
+      <span id="serialHint" class="hw-sub">Or start with <code>python3 panel/panel_server.py --pico auto</code></span>
+    </div>
+  </div>
+
+  <div class="hw-section">
+    <div class="hw-row-between">
+      <strong>iPad Bezel Instrument Panel</strong>
+      <span id="panelBadge" class="status-pill">Local Broadcast</span>
+    </div>
+    <p id="panelUrlText" class="hw-url">Run <code>python3 panel/panel_server.py</code> for Wi-Fi iPad link</p>
+    <div class="hw-actions">
+      <button id="openPanelBtn" class="small-btn" type="button">Open Instrument Panel Window</button>
+      <button id="unitsBtn" class="small-btn" type="button">Units: Metric (km/h · m)</button>
+      <button id="helperBtn" class="small-btn" type="button">Thermal Markers: Off</button>
+    </div>
+  </div>
+</aside>
+
+<div id="keys" class="popover-floating" hidden></div>
+<div id="faults" class="popover-floating" hidden></div>
+
+<footer id="credit">
+  <span id="imgCredit"></span> · Elevation: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">AWS Terrarium DEM</a> · Vector scenery: <a href="https://openfreemap.org">OpenFreeMap</a> / <a href="https://www.openstreetmap.org/copyright">OSM</a> · <a href="https://open-meteo.com">Open-Meteo</a> · <a href="https://ourairports.com">OurAirports</a>
+</footer>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

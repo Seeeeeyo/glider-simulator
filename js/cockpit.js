@@ -1,0 +1,604 @@
+// Dedicated Sailplane 3D Cockpit (ASK 21 / Ventus-2cx) + Home-Cockpit Canopy Yaw String.
+//
+// Built on the glider's centreline (EYE = [0, 0.64, 0.16]):
+//   - Narrow contoured sailplane "mushroom" instrument binnacle for panoramic side/footwell visibility
+//   - Six sailplane dials (Winter ASI with MacCready Speed-to-Fly bug, Dual TE/Avg Variometer,
+//     Sailplane Altimeter with QNH, Magnetic Compass, Slip/Turn Coordinator, Peak-Memory G-Meter)
+//   - High-contrast XC Moving Map & Final-Glide Computer (thermal trail, lift cores, wind vector, L/D, Netto, MC)
+//   - Color-matched physical controls from the Build Guide: floor stick + green trim paddle (GP10),
+//     left-wall blue Schempp-Hirth airbrake lever + TPU wheel-brake zone, green trim lever,
+//     and lower-left yellow T-handle tow release knob (GP11)
+//   - Physics-driven red wool Canopy Yaw String taped to the plexiglass (stays visible in Canopy-Only mode!)
+import * as THREE from '../vendor/three.module.js';
+import { KT, FT } from './fdm.js';
+
+const R2D = 180 / Math.PI;
+const D2R = Math.PI / 180;
+const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
+const FONT = '"Helvetica Neue", Helvetica, Arial, sans-serif';
+const S = 256, C = S / 2, HI = 2;
+
+export const EYE = new THREE.Vector3(0, 0.64, 0.16);
+
+const pol = (r, aDeg) => { const a = (aDeg - 90) * D2R; return [C + r * Math.cos(a), C + r * Math.sin(a)]; };
+function tick(x, a, r0, r1, w, col = '#f4f4f0') {
+  const [x0, y0] = pol(r0, a), [x1, y1] = pol(r1, a);
+  x.strokeStyle = col; x.lineWidth = w; x.lineCap = 'butt';
+  x.beginPath(); x.moveTo(x0, y0); x.lineTo(x1, y1); x.stroke();
+}
+function label(x, txt, a, r, size, col = '#f4f4f0', weight = 600) {
+  const [px, py] = pol(r, a);
+  x.fillStyle = col; x.font = `${weight} ${size}px ${FONT}`; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText(txt, px, py + 1);
+}
+function text(x, txt, px, py, size, col = '#cfcfca', weight = 600) {
+  x.fillStyle = col; x.font = `${weight} ${size}px ${FONT}`; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText(txt, px, py);
+}
+function arc(x, a0, a1, r, w, col) {
+  x.strokeStyle = col; x.lineWidth = w; x.lineCap = 'butt';
+  x.beginPath(); x.arc(C, C, r, (a0 - 90) * D2R, (a1 - 90) * D2R); x.stroke();
+}
+function needle(x, a, len, tail, w, col = '#ffffff') {
+  x.save(); x.translate(C, C); x.rotate(a * D2R);
+  x.shadowColor = 'rgba(0,0,0,0.65)'; x.shadowBlur = 4; x.shadowOffsetY = 2;
+  x.fillStyle = col;
+  x.beginPath(); x.moveTo(-w, tail); x.lineTo(-w * 0.75, -len * 0.76); x.lineTo(0, -len); x.lineTo(w * 0.75, -len * 0.76); x.lineTo(w, tail); x.closePath(); x.fill();
+  x.restore();
+}
+function rimBug(x, a, r, size, col) {
+  x.save(); x.translate(C, C); x.rotate(a * D2R);
+  x.fillStyle = col;
+  x.beginPath(); x.moveTo(0, -r + size); x.lineTo(-size * 0.7, -r - size * 0.5); x.lineTo(size * 0.7, -r - size * 0.5); x.closePath(); x.fill();
+  x.restore();
+}
+function hub(x, r = 9) { x.fillStyle = '#1d1f22'; x.beginPath(); x.arc(C, C, r, 0, 7); x.fill(); x.strokeStyle = '#3c4046'; x.lineWidth = 1.5; x.stroke(); }
+function faceBase(x) {
+  x.clearRect(0, 0, S, S);
+  x.fillStyle = '#0a0b0d'; x.beginPath(); x.arc(C, C, C, 0, 7); x.fill();
+  const g = x.createRadialGradient(C, C * 0.7, 10, C, C, C);
+  g.addColorStop(0, '#181a1d'); g.addColorStop(1, '#090a0c');
+  x.fillStyle = g; x.beginPath(); x.arc(C, C, C - 5, 0, 7); x.fill();
+}
+
+class Gauge {
+  constructor() {
+    this.canvas = document.createElement('canvas'); this.canvas.width = this.canvas.height = S * HI;
+    this.x = this.canvas.getContext('2d');
+    this.x.scale(HI, HI);
+    this.face = document.createElement('canvas'); this.face.width = this.face.height = S * HI;
+    this.fx = this.face.getContext('2d');
+    this.fx.scale(HI, HI);
+    this.tex = new THREE.CanvasTexture(this.canvas);
+    this.tex.colorSpace = THREE.SRGBColorSpace;
+    this.tex.anisotropy = 16;
+    this.last = null;
+  }
+  begin() { this.x.clearRect(0, 0, S, S); this.x.drawImage(this.face, 0, 0, S, S); return this.x; }
+  end() { this.tex.needsUpdate = true; }
+}
+
+// 1. Winter Sailplane Airspeed Indicator (Metric km/h or Imperial knots + MacCready Speed-to-Fly bug)
+class GliderASI extends Gauge {
+  constructor(lim = { vs0: 40, vs1: 40, vno: 97, vne: 151 }) {
+    super();
+    this.lim = lim;
+    this.units = null;
+  }
+  buildFace(units) {
+    this.units = units;
+    const metric = units !== 'imperial';
+    const k = metric ? KT * 3.6 : 1;
+    const vmin = metric ? 40 : 20, vmax = metric ? 300 : 160;
+    const step = metric ? 10 : 5, lab = metric ? 40 : 20;
+    const ang = (v) => -160 + ((Math.max(vmin, Math.min(vmax, v)) - vmin) / (vmax - vmin)) * 320;
+    this.ang = ang; this.spdScale = metric ? 3.6 : 1 / KT;
+    const x = this.fx; faceBase(x);
+    if (this.lim.vfe) arc(x, ang(this.lim.vs0 * k), ang(this.lim.vfe * k), 100, 6, '#f1f1ec');
+    arc(x, ang(this.lim.vs1 * k), ang(this.lim.vno * k), 108, 7, '#2fa24a');
+    arc(x, ang(this.lim.vno * k), ang(this.lim.vne * k), 108, 7, '#e0b020');
+    tick(x, ang(this.lim.vne * k), 92, 115, 4.5, '#e03a2e');
+    // yellow approach speed triangle at ~95 km/h (51 kt)
+    rimBug(x, ang(metric ? 95 : 51), 102, 7, '#f0c020');
+    for (let v = vmin; v <= vmax; v += step) tick(x, ang(v), v % lab === 0 ? 95 : 103, 113, v % lab === 0 ? 2.6 : 1.5);
+    for (let v = vmin; v <= vmax; v += lab) label(x, v, ang(v), 76, 18);
+    text(x, 'AIRSPEED', C, C - 32, 10, '#9aa0a8', 600);
+    text(x, metric ? 'km/h' : 'KNOTS', C, C + 36, 13, '#d0d4da', 600);
+    this.last = null;
+  }
+  draw(iasMs, stfMs, units = 'metric') {
+    if (this.units !== units) this.buildFace(units);
+    const v = iasMs * this.spdScale, stf = (stfMs || 0) * this.spdScale;
+    const key = Math.round(v * 3) + Math.round(stf) * 2000;
+    if (key === this.last) return; this.last = key;
+    const x = this.begin();
+    if (stfMs > 5) rimBug(x, this.ang(stf), 113, 8, '#ff5b1f'); // MacCready Speed-to-Fly command bug
+    needle(x, this.ang(v), 97, 18, 4.2);
+    hub(x); this.end();
+  }
+}
+
+// 2. Dual Total-Energy Variometer + 20s Averager + Digital Netto Window
+class GliderVario extends Gauge {
+  constructor() { super(); this.units = null; }
+  buildFace(units) {
+    this.units = units;
+    const metric = units !== 'imperial';
+    const vmax = metric ? 5 : 10, step = metric ? 0.5 : 1, lab = metric ? 1 : 2;
+    const ang = (v) => -90 + (Math.max(-vmax, Math.min(vmax, v)) / vmax) * 150;
+    this.ang = ang; this.vsScale = metric ? 1 : 1 / KT; this.vmax = vmax;
+    const x = this.fx; faceBase(x);
+    arc(x, ang(0.2), ang(vmax), 110, 5, 'rgba(47,162,74,0.65)');
+    arc(x, ang(-vmax), ang(-1.5), 110, 5, 'rgba(224,58,46,0.55)');
+    for (let v = -vmax; v <= vmax + 1e-6; v += step) {
+      const big = Math.abs(v / lab - Math.round(v / lab)) < 1e-4;
+      tick(x, ang(v), big ? 95 : 103, 113, big ? 2.6 : 1.4);
+      if (big) label(x, Math.abs(Math.round(v)), ang(v), 76, 19);
+    }
+    text(x, 'TOTAL ENERGY', C + 10, C - 42, 9.5, '#9aa0a8');
+    text(x, metric ? 'm/s' : 'KNOTS', C + 62, C - 18, 11.5, '#cfd3d8');
+    text(x, 'UP', C - 12, C - 24, 10, '#46c966');
+    text(x, 'DN', C - 12, C + 24, 10, '#e0584c');
+    // Digital Netto sub-window in the clean 3-o'clock sector
+    x.fillStyle = '#070809'; x.fillRect(C + 30, C - 4, 62, 24);
+    x.strokeStyle = '#34383e'; x.lineWidth = 1; x.strokeRect(C + 30, C - 4, 62, 24);
+    this.last = null;
+  }
+  draw(teMs, avgMs = 0, nettoMs = 0, units = 'metric') {
+    if (this.units !== units) this.buildFace(units);
+    const v = teMs * this.vsScale, avg = avgMs * this.vsScale, net = nettoMs * this.vsScale;
+    const key = Math.round(v * 25) + Math.round(avg * 10) * 1000 + Math.round(net * 10) * 50000;
+    if (key === this.last) return; this.last = key;
+    const x = this.begin();
+    const netStr = (net >= 0 ? '+' : '') + net.toFixed(1);
+    text(x, netStr, C + 61, C + 9, 13.5, net > 0.2 ? '#4be374' : net < -1.0 ? '#f06b5e' : '#e6e8ec', 700);
+    rimBug(x, this.ang(avg), 112, 8.5, '#f5a623'); // 20s thermal averager bug
+    needle(x, this.ang(v), 98, 18, 4.2);
+    hub(x); this.end();
+  }
+}
+
+// 3. Sailplane Altimeter (Metres or Feet + QNH hPa window)
+class GliderAlt extends Gauge {
+  constructor() { super(); this.units = null; }
+  buildFace(units) {
+    this.units = units;
+    const metric = units !== 'imperial';
+    this.altScale = metric ? 1 : 1 / FT;
+    const x = this.fx; faceBase(x);
+    for (let i = 0; i < 50; i++) tick(x, i * 7.2, i % 5 === 0 ? 95 : 103, 113, i % 5 === 0 ? 2.6 : 1.4);
+    for (let i = 0; i < 10; i++) label(x, i, i * 36, 77, 21);
+    text(x, 'ALTITUDE', C, C - 46, 9.5, '#9aa0a8');
+    text(x, metric ? 'METRES' : 'FEET', C, C - 32, 9.5, '#cfd3d8');
+    // Digital readout drum
+    x.fillStyle = '#070809'; x.fillRect(C - 38, C + 24, 76, 25);
+    x.strokeStyle = '#34383e'; x.lineWidth = 1; x.strokeRect(C - 38, C + 24, 76, 25);
+    this.last = null;
+  }
+  draw(altM, kollsmanPa, units = 'metric') {
+    if (this.units !== units) this.buildFace(units);
+    const a = altM * this.altScale;
+    const hpa = Math.round((kollsmanPa || 101325) / 100);
+    const key = Math.round(a) + hpa * 100000;
+    if (key === this.last) return; this.last = key;
+    const x = this.begin();
+    text(x, `${hpa} hPa`, C, C - 18, 10, '#9aa0a8', 600);
+    text(x, `${Math.round(a / 5) * 5}`, C, C + 37, 15.5, '#ffffff', 700);
+    needle(x, ((a % 10000) / 10000) * 360, 56, 12, 6.5);
+    needle(x, ((a % 1000) / 1000) * 360, 98, 18, 3.5);
+    hub(x); this.end();
+  }
+}
+
+// 4. Magnetic Compass Rose
+class GliderCompass extends Gauge {
+  constructor() { super(); }
+  draw(hdgRad) {
+    const hdg = ((hdgRad * R2D) % 360 + 360) % 360;
+    const key = Math.round(hdg * 4);
+    if (key === this.last) return; this.last = key;
+    const x = this.x; faceBase(x);
+    x.save(); x.translate(C, C); x.rotate(-hdgRad); x.translate(-C, -C);
+    const names = { 0: 'N', 90: 'E', 180: 'S', 270: 'W' };
+    for (let d = 0; d < 360; d += 10) tick(x, d, d % 30 === 0 ? 93 : 102, 113, d % 30 === 0 ? 2.6 : 1.5);
+    for (let d = 0; d < 360; d += 30) label(x, names[d] || d / 10, d, 72, names[d] ? 24 : 18, names[d] === 'N' ? '#ff5b1f' : '#f4f4f0', 700);
+    x.restore();
+    x.fillStyle = '#f5a623';
+    x.beginPath(); x.moveTo(C, C - 114); x.lineTo(C - 7, C - 95); x.lineTo(C + 7, C - 95); x.closePath(); x.fill();
+    x.fillStyle = '#090a0c'; x.beginPath(); x.arc(C, C, 32, 0, 7); x.fill();
+    x.strokeStyle = '#34383e'; x.lineWidth = 1.5; x.stroke();
+    text(x, String(Math.round(hdg) % 360).padStart(3, '0') + '°', C, C + 1, 20, '#f5a623', 700);
+    this.end();
+  }
+}
+
+// 5. Slip/Skid Ball + Bank/Turn Indicator
+class GliderSlipTurn extends Gauge {
+  constructor() {
+    super();
+    const x = this.fx; faceBase(x);
+    for (const a of [90, 270, 112, 248]) tick(x, a, 94, 113, 3.6);
+    text(x, 'L', C - 76, C + 44, 15, '#f4f4f0', 700);
+    text(x, 'R', C + 76, C + 44, 15, '#f4f4f0', 700);
+    text(x, 'SLIP · TURN', C, C - 58, 10.5, '#9aa0a8');
+    x.strokeStyle = '#dad8ce'; x.lineWidth = 24; x.lineCap = 'round';
+    x.beginPath(); x.arc(C, C - 116, 188, (90 - 17) * D2R, (90 + 17) * D2R); x.stroke();
+    x.strokeStyle = '#111'; x.lineWidth = 2.4;
+    for (const d of [-3.6, 3.6]) {
+      const a = (90 + d) * D2R;
+      x.beginPath(); x.moveTo(C + 176 * Math.cos(a), C - 116 + 176 * Math.sin(a));
+      x.lineTo(C + 200 * Math.cos(a), C - 116 + 200 * Math.sin(a)); x.stroke();
+    }
+  }
+  draw(slipRad, turnRate) {
+    const rate = Math.max(-0.14, Math.min(0.14, turnRate || 0));
+    const ball = Math.max(-0.27, Math.min(0.27, (slipRad || 0) * 1.65));
+    const key = Math.round(rate * 2500) * 1000 + Math.round(ball * 300);
+    if (key === this.last) return; this.last = key;
+    const x = this.begin();
+    const a = (90 - ball * R2D) * D2R;
+    x.fillStyle = '#0a0b0d'; x.beginPath(); x.arc(C + 188 * Math.cos(a), C - 116 + 188 * Math.sin(a), 10, 0, 7); x.fill();
+    x.save(); x.translate(C, C - 4); x.rotate((rate * R2D / 3) * 20 * D2R);
+    x.fillStyle = '#f4f4f0';
+    x.fillRect(-88, -2.5, 176, 5);
+    x.beginPath(); x.arc(0, 0, 10, 0, 7); x.fill();
+    x.fillRect(-2, -28, 4, 25);
+    x.restore();
+    this.end();
+  }
+}
+
+// 6. Sailplane Accelerometer (G-Meter, -3g to +6g with max/min memory pointers)
+class GliderGMeter extends Gauge {
+  constructor() {
+    super();
+    this.ang = (g) => -135 + ((Math.max(-3, Math.min(6, g)) + 3) / 9) * 270;
+    const x = this.fx; faceBase(x);
+    arc(x, this.ang(5.3), this.ang(6), 108, 7, '#e03a2e');
+    arc(x, this.ang(-3), this.ang(-2.65), 108, 7, '#e03a2e');
+    for (let g = -3; g <= 6; g += 0.5) {
+      const big = g % 1 === 0;
+      tick(x, this.ang(g), big ? 94 : 103, 113, big ? 2.6 : 1.5);
+      if (big) label(x, g, this.ang(g), 74, 19);
+    }
+    text(x, 'G-LOAD', C, C + 48, 12, '#9aa0a8', 600);
+    this.maxG = 1; this.minG = 1;
+  }
+  resetPeaks() { this.maxG = 1; this.minG = 1; this.last = null; }
+  draw(gVal) {
+    const g = Number.isFinite(gVal) ? gVal : 1;
+    if (g > this.maxG) this.maxG = Math.min(6, g);
+    if (g < this.minG) this.minG = Math.max(-3, g);
+    const key = Math.round(g * 40) + Math.round(this.maxG * 20) * 1000;
+    if (key === this.last) return; this.last = key;
+    const x = this.begin();
+    rimBug(x, this.ang(this.maxG), 112, 7, '#f5a623');
+    rimBug(x, this.ang(this.minG), 112, 7, '#6ab0ff');
+    needle(x, this.ang(g), 96, 16, 4.4);
+    hub(x); this.end();
+  }
+}
+
+// 7. Sunlight-Readable XC Glide Computer & Moving Map
+class XCComputer {
+  constructor() {
+    this.canvas = document.createElement('canvas');
+    this.canvas.width = 320 * HI; this.canvas.height = 240 * HI;
+    this.x = this.canvas.getContext('2d');
+    this.x.scale(HI, HI);
+    this.tex = new THREE.CanvasTexture(this.canvas);
+    this.tex.colorSpace = THREE.SRGBColorSpace;
+    this.tex.anisotropy = 16;
+    this.acc = 0;
+  }
+  draw(dt, d) {
+    this.acc += dt;
+    if (this.acc < 0.12) return;
+    this.acc = 0;
+    const x = this.x, W = 320, H = 240;
+    const metric = (d.units || 'metric') !== 'imperial';
+    x.fillStyle = '#090c10'; x.fillRect(0, 0, W, H);
+    x.strokeStyle = '#232a34'; x.lineWidth = 2; x.strokeRect(1, 1, W - 2, H - 2);
+
+    // Top telemetry ribbon: Home Airfield, Distance, Bearing, Final-Glide Arrival Height
+    x.fillStyle = '#11161d'; x.fillRect(2, 2, W - 4, 40);
+    x.fillStyle = '#ff5b1f'; x.font = `800 16px ${FONT}`; x.textAlign = 'left'; x.textBaseline = 'middle';
+    x.fillText(d.ident || 'HOME', 12, 22);
+    const distStr = metric ? `${(d.distKm || 0).toFixed(1)} km` : `${(d.dist || 0).toFixed(1)} NM`;
+    x.fillStyle = '#f4f4ee'; x.font = `700 15px ${FONT}`;
+    x.fillText(`${distStr} · ${String(Math.round(d.brg || 0) % 360).padStart(3, '0')}°`, 76, 22);
+
+    const arrM = d.arrivalM || 0;
+    const arrVal = Math.round(metric ? arrM : arrM / FT);
+    const arrCol = arrM >= 150 ? '#3ee075' : arrM >= 0 ? '#f5b82e' : '#f05448';
+    x.fillStyle = arrCol; x.font = `800 16px ${FONT}`; x.textAlign = 'right';
+    x.fillText(`${arrVal >= 0 ? '+' : ''}${arrVal} ${metric ? 'm' : 'ft'}`, W - 12, 22);
+
+    // Moving map area (track-up)
+    const mx = W / 2, my = 124, mr = 64;
+    x.save();
+    x.beginPath(); x.rect(4, 44, W - 8, 148); x.clip();
+    // Range rings (3 km & 6 km)
+    const scale = mr / 6000; // 6 km radius = 64 px
+    x.strokeStyle = 'rgba(244,244,238,0.10)'; x.lineWidth = 1;
+    for (const rk of [3000, 6000]) { x.beginPath(); x.arc(mx, my, rk * scale, 0, 7); x.stroke(); }
+
+    const cs = Math.cos(d.heading || 0), sn = Math.sin(d.heading || 0);
+    const toMap = (de, dn) => [mx + (de * cs - dn * sn) * scale, my - (de * sn + dn * cs) * scale];
+
+    // Nearby active thermal cores at current altitude (soft green circles)
+    if (d.thermals) {
+      for (let i = 0; i < Math.min(d.thermals.length, 10); i++) {
+        const th = d.thermals[i];
+        const [px, py] = toMap((th.coreE ?? th.topE) - d.e, (th.coreN ?? th.topN) - d.n);
+        x.strokeStyle = 'rgba(62, 224, 117, 0.44)'; x.lineWidth = 1.5;
+        x.beginPath(); x.arc(px, py, Math.max(4, th.radius * scale * 2.2), 0, 7); x.stroke();
+      }
+    }
+
+    // Runways
+    if (d.runways) {
+      x.strokeStyle = '#f4f4ee'; x.lineWidth = 2.5;
+      for (const rw of d.runways) {
+        const [x0, y0] = toMap(rw.e0 - d.e, rw.n0 - d.n);
+        const [x1, y1] = toMap(rw.e1 - d.e, rw.n1 - d.n);
+        x.beginPath(); x.moveTo(x0, y0); x.lineTo(x1, y1); x.stroke();
+      }
+    }
+
+    // Breadcrumb lift/sink trail
+    if (d.trail && d.trail.length > 1) {
+      for (let i = 1; i < d.trail.length; i++) {
+        const p = d.trail[i];
+        const [px, py] = toMap(p.e - d.e, p.n - d.n);
+        x.fillStyle = p.te > 0.6 ? '#3ee075' : p.te > 0.05 ? '#f5b82e' : '#4a86c8';
+        x.beginPath(); x.arc(px, py, 2.3, 0, 7); x.fill();
+      }
+    }
+
+    // Glider symbol at center
+    x.strokeStyle = '#ff5b1f'; x.lineWidth = 2.4;
+    x.beginPath(); x.moveTo(mx - 14, my + 1); x.lineTo(mx + 14, my + 1);
+    x.moveTo(mx, my - 9); x.lineTo(mx, my + 10);
+    x.moveTo(mx - 5, my + 10); x.lineTo(mx + 5, my + 10); x.stroke();
+
+    // Wind vector badge (top-left of map)
+    const wSpd = metric ? Math.round((d.windSpd || 0) * 3.6) : Math.round((d.windSpd || 0) / KT);
+    const wRel = ((d.windFrom || 0) * D2R) - (d.heading || 0);
+    x.save(); x.translate(28, 68); x.rotate(wRel);
+    x.strokeStyle = '#6ec1ff'; x.lineWidth = 2;
+    x.beginPath(); x.moveTo(0, -10); x.lineTo(0, 10); x.lineTo(-4, 4); x.moveTo(0, 10); x.lineTo(4, 4); x.stroke();
+    x.restore();
+    x.fillStyle = '#9ccaff'; x.font = `600 11px ${FONT}`; x.textAlign = 'left';
+    x.fillText(`${wSpd} ${metric ? 'km/h' : 'kt'}`, 10, 88);
+    x.restore();
+
+    // Bottom data boxes: L/D · MacCready · GS · Config
+    x.fillStyle = '#11161d'; x.fillRect(2, 194, W - 4, 44);
+    const cells = [
+      ['L/D', `${Math.round(d.ld || 0)}`],
+      ['MC', `${(d.mc || 0).toFixed(1)}`],
+      ['GS', `${Math.round(metric ? (d.gsMs || 0) * 3.6 : d.gs || 0)}`],
+      ['CFG', d.cfgLabel || 'CLEAN'],
+    ];
+    cells.forEach(([k, val], i) => {
+      const cx = 40 + i * 80;
+      x.fillStyle = '#7e8794'; x.font = `600 10px ${FONT}`; x.textAlign = 'center';
+      x.fillText(k, cx, 205);
+      x.fillStyle = '#f4f4ee'; x.font = `700 15px ${FONT}`;
+      x.fillText(val, cx, 224);
+    });
+
+    this.tex.needsUpdate = true;
+  }
+}
+
+export function buildCockpit(def = null) {
+  const lim = def ? def.limits : undefined;
+  const group = new THREE.Group();
+  const interior = new THREE.Group();    // hidden in Canopy-Only Home-Cockpit mode!
+  const canopyOverlay = new THREE.Group(); // stays visible in BOTH 3D Cockpit & Canopy-Only modes (Yaw String!)
+  group.add(interior, canopyOverlay);
+
+  const binnacleMat = new THREE.MeshStandardMaterial({ color: 0x222428, roughness: 0.88 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x111215, roughness: 0.94 });
+  const bezelMat = new THREE.MeshStandardMaterial({ color: 0x181a1d, roughness: 0.45 });
+  const tubMat = new THREE.MeshStandardMaterial({ color: 0x3b3e42, roughness: 0.92 }); // classic German speckled grey-blue FRP tub
+  const steel = new THREE.MeshStandardMaterial({ color: 0xb9bcc2, roughness: 0.32, metalness: 0.78 });
+  const blueGripMat = new THREE.MeshStandardMaterial({ color: 0x1d74d8, roughness: 0.42 }); // Schempp-Hirth blue airbrake handle
+  const greenTrimMat = new THREE.MeshStandardMaterial({ color: 0x2ca84c, roughness: 0.45 }); // Schleicher green trim lever & paddle
+  const yellowTowMat = new THREE.MeshStandardMaterial({ color: 0xf2b705, roughness: 0.40 }); // Tow release yellow knob
+
+  const PZ = -0.45; // distance ahead of origin (EYE is at z = +0.16, so panel is ~0.61 m ahead of pilot's eyes)
+
+  // ---- Contoured Sailplane Instrument Pedestal ("Mushroom")
+  const faceShape = new THREE.Shape();
+  faceShape.moveTo(-0.14, 0.14);
+  faceShape.lineTo(-0.185, 0.31);
+  faceShape.quadraticCurveTo(-0.185, 0.455, 0, 0.465);
+  faceShape.quadraticCurveTo(0.185, 0.455, 0.185, 0.31);
+  faceShape.lineTo(0.14, 0.14);
+  faceShape.closePath();
+
+  const binnacleGeo = new THREE.ExtrudeGeometry(faceShape, { depth: 0.22, bevelEnabled: true, bevelThickness: 0.014, bevelSize: 0.012, bevelSegments: 4 });
+  binnacleGeo.translate(0, 0, PZ - 0.22);
+  const binnacle = new THREE.Mesh(binnacleGeo, binnacleMat);
+  binnacle.castShadow = binnacle.receiveShadow = true;
+  interior.add(binnacle);
+
+  // Pedestal stalk down to cockpit floor
+  const stalk = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.52, 0.14), darkMat);
+  stalk.position.set(0, -0.10, PZ - 0.08);
+  interior.add(stalk);
+
+  // Sleek cockpit side sills & composite seat tub
+  for (const sd of [-1, 1]) {
+    const sill = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.07, 1.55), tubMat);
+    sill.position.set(sd * 0.33, 0.18, -0.05);
+    sill.receiveShadow = true;
+    interior.add(sill);
+  }
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 1.8), darkMat);
+  floor.rotation.x = -Math.PI / 2; floor.position.set(0, -0.36, -0.05); floor.receiveShadow = true;
+  interior.add(floor);
+  const seatBack = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.64, 0.07), tubMat);
+  seatBack.position.set(0, 0.20, 0.48); seatBack.rotation.x = 0.24; seatBack.receiveShadow = true;
+  interior.add(seatBack);
+
+  // ---- Mount the 6 Sailplane Dials + XC Glide Computer on the Mushroom Face
+  const mats = [];
+  const mount = (gauge, px, py, r) => {
+    const mat = new THREE.MeshStandardMaterial({ map: gauge.tex, emissive: 0xffffff, emissiveMap: gauge.tex, emissiveIntensity: 0, roughness: 0.32, transparent: true });
+    const m = new THREE.Mesh(new THREE.CircleGeometry(r, 48), mat);
+    m.position.set(px, py, PZ + 0.016);
+    const bezel = new THREE.Mesh(new THREE.RingGeometry(r * 0.98, r * 1.11, 48), bezelMat);
+    bezel.position.set(px, py, PZ + 0.018);
+    interior.add(m, bezel);
+    mats.push(mat);
+    return gauge;
+  };
+
+  // Top row (80 mm primary soaring instruments): ASI · Total-Energy Vario · Altimeter
+  const g = {
+    asi:     mount(new GliderASI(lim),  -0.108, 0.382, 0.044),
+    vario:   mount(new GliderVario(),    0.000, 0.392, 0.045),
+    alt:     mount(new GliderAlt(),      0.108, 0.382, 0.044),
+    // Flanking 57 mm instruments: Compass (left), Slip/Turn (bottom), G-Meter (right)
+    compass: mount(new GliderCompass(), -0.118, 0.278, 0.033),
+    slip:    mount(new GliderSlipTurn(), 0.000, 0.192, 0.032),
+    g:       mount(new GliderGMeter(),   0.118, 0.278, 0.033),
+  };
+
+  // Center XC Moving Map & Glide Computer Display
+  const xc = new XCComputer();
+  const xcMat = new THREE.MeshStandardMaterial({ map: xc.tex, emissive: 0xffffff, emissiveMap: xc.tex, emissiveIntensity: 0.55, roughness: 0.35 });
+  const xcMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.118, 0.088), xcMat);
+  xcMesh.position.set(0, 0.285, PZ + 0.017);
+  const xcFrame = new THREE.Mesh(new THREE.BoxGeometry(0.126, 0.096, 0.008), bezelMat);
+  xcFrame.position.set(0, 0.285, PZ + 0.012);
+  interior.add(xcFrame, xcMesh);
+
+  // ---- Physical Cockpit Controls (matching Selim's Build Guide Stage 1 & 2!)
+  // 1. Center Control Stick + Green Spring-Trim Paddle (GP10)
+  const stickPivot = new THREE.Group();
+  stickPivot.position.set(0, -0.35, -0.10);
+  const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.014, 0.42, 12), steel);
+  rod.position.y = 0.21;
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.016, 0.115, 14), bezelMat);
+  grip.position.y = 0.45; grip.rotation.x = -0.12;
+  const trimPaddle = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.034, 0.012), greenTrimMat);
+  trimPaddle.position.set(0, 0.42, 0.022);
+  const boot = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.062, 0.05, 16), darkMat);
+  boot.position.y = 0.025;
+  stickPivot.add(rod, grip, trimPaddle, boot);
+  interior.add(stickPivot);
+
+  // 2. Left-Wall Blue Schempp-Hirth Airbrake Handle (slides 220 mm aft + 30 mm TPU brake zone)
+  const airbrakeSlide = new THREE.Group();
+  airbrakeSlide.position.set(-0.295, 0.14, -0.22);
+  const abRail = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.34, 10), steel);
+  abRail.rotation.x = Math.PI / 2;
+  interior.add(abRail);
+  abRail.position.set(-0.295, 0.11, -0.14);
+  const abArm = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.065, 0.028), steel);
+  const abGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.095, 14), blueGripMat);
+  abGrip.rotation.z = Math.PI / 2; abGrip.position.set(0.032, 0.038, 0);
+  airbrakeSlide.add(abArm, abGrip);
+  interior.add(airbrakeSlide);
+
+  // 3. Left-Wall Green Trim Lever
+  const trimLever = new THREE.Group();
+  trimLever.position.set(-0.275, 0.06, -0.08);
+  const trKnob = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.018, 0.032), greenTrimMat);
+  trimLever.add(trKnob);
+  interior.add(trimLever);
+
+  // 4. Lower-Left Panel Yellow Tow-Release T-Knob (GP11)
+  const towKnob = new THREE.Group();
+  towKnob.position.set(-0.095, 0.172, PZ + 0.024);
+  const towStem = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.05, 10), steel);
+  towStem.rotation.x = Math.PI / 2; towStem.position.z = -0.015;
+  const towBall = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.014, 0.022, 18), yellowTowMat);
+  towBall.rotation.x = Math.PI / 2; towBall.position.z = 0.012;
+  towKnob.add(towStem, towBall);
+  interior.add(towKnob);
+
+  // ---- Canopy Plexiglass Red Wool Yaw String (Visible in BOTH 3D Cockpit & Canopy-Only Home Cockpit!)
+  // Taped at the bottom, streaming UP and aft along the curved canopy in the airflow:
+  // If the nose yaws left (right sideslip, beta > 0 -> air hits right cheek), airflow pushes the top of the yarn LEFT (-x)
+  // -> pilot steps on the RIGHT rudder ("step on the head of the string / away from the tail of the string")!
+  const yawAnchor = new THREE.Group();
+  yawAnchor.position.set(0, EYE.y - 0.055, EYE.z - 0.56);
+  yawAnchor.rotation.x = 0.42; // lies along the sloped forward canopy
+  const tape = new THREE.Mesh(new THREE.PlaneGeometry(0.016, 0.009), new THREE.MeshBasicMaterial({ color: 0xeeece4, transparent: true, opacity: 0.88, side: THREE.DoubleSide }));
+  yawAnchor.add(tape);
+
+  const YAW_PTS = 9;
+  const yawCoords = new Float32Array(YAW_PTS * 3);
+  const yawGeo = new THREE.BufferGeometry();
+  yawGeo.setAttribute('position', new THREE.BufferAttribute(yawCoords, 3));
+  const yawMat = new THREE.LineBasicMaterial({ color: 0xff3b28, linewidth: 2 });
+  const yawLine = new THREE.Line(yawGeo, yawMat);
+  yawAnchor.add(yawLine);
+  canopyOverlay.add(yawAnchor);
+
+  let phase = 0, stringAng = 0, towPullAnim = 0;
+
+  return {
+    group, interior, canopyOverlay, gauges: g,
+    triggerTowPull() { towPullAnim = 1.0; },
+    setCanopyOnly(only) {
+      interior.visible = !only;
+      canopyOverlay.visible = true;
+    },
+    update(dt, fm, d, night, exposure = 1) {
+      const o = fm.out, c = fm.ctl;
+      const ind = d.ind || o;
+      const units = d.units || 'metric';
+
+      // Update fluttering Canopy Yaw String at 60 Hz even in Canopy-Only mode
+      // Airflow from right (beta > 0) blows yarn tip to the LEFT (-x); in zero airspeed on ground it droops slightly
+      const airFlow = Math.min(1, o.ias / 12);
+      const flutter = airFlow * Math.sin(performance.now() * 0.032) * (0.012 + 0.035 * (d.turb || 0));
+      const targetAng = clamp(-o.beta * 2.35 * airFlow + flutter, -0.82, 0.82);
+      stringAng += (targetAng - stringAng) * Math.min(1, dt * 16);
+      const len = 0.105;
+      for (let i = 0; i < YAW_PTS; i++) {
+        const f = i / (YAW_PTS - 1);
+        const bend = stringAng * Math.pow(f, 1.35);
+        yawCoords[i * 3] = Math.sin(bend) * len * f;
+        yawCoords[i * 3 + 1] = Math.cos(bend) * len * f;
+        yawCoords[i * 3 + 2] = 0.002;
+      }
+      yawGeo.attributes.position.needsUpdate = true;
+
+      if (!interior.visible) return;
+
+      phase ^= 1;
+      g.vario.draw(d.te ?? ind.vsInd, d.varioAvg || 0, d.netto || 0, units);
+      if (phase) {
+        g.asi.draw(ind.ias, d.stf || 0, units);
+        g.alt.draw(ind.altInd, fm.kollsman, units);
+        g.compass.draw(ind.compass ?? o.heading);
+      } else {
+        g.slip.draw(ind.slip, ind.turnRate);
+        g.g.draw(o.gLoad);
+      }
+      xc.draw(dt, d);
+
+      const glow = 0.03 + (0.42 * night) / exposure;
+      for (const m of mats) m.emissiveIntensity = glow;
+      xcMat.emissiveIntensity = Math.min(0.62, 0.82 / exposure);
+
+      // Animate physical cockpit controls
+      stickPivot.rotation.set(c.pitch * 0.28, 0, -c.roll * 0.28);
+      trimPaddle.rotation.x = d.trimHeld ? -0.32 : 0;
+      const abTravel = clamp(c.spoiler || 0, 0, 1);
+      airbrakeSlide.position.z = -0.24 + abTravel * 0.19 + (c.brakeL || 0) * 0.025;
+      trimLever.position.z = -0.08 + clamp(c.trim || 0, -1, 1) * 0.065;
+      if (d.towPull) towPullAnim = 1.0;
+      else towPullAnim = Math.max(0, towPullAnim - dt * 3.5);
+      towKnob.position.z = PZ + 0.024 + towPullAnim * 0.032;
+    },
+  };
+}

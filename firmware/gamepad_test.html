@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Glider controller test</title>
+<style>
+body{font:15px system-ui,sans-serif;margin:24px;max-width:640px;background:#f4f6f7;color:#1c252c}
+h1{font-size:20px} .row{display:grid;grid-template-columns:120px 1fr 70px;gap:10px;align-items:center;margin:8px 0}
+.bar{height:14px;background:#d5dce1;border-radius:3px;position:relative}
+.bar i{position:absolute;top:0;bottom:0;width:4px;background:#0e6f8f;border-radius:2px}
+.bar:before{content:"";position:absolute;left:50%;top:-3px;bottom:-3px;width:1px;background:#8a98a3}
+.btn{display:inline-block;padding:4px 10px;margin:4px 6px 0 0;border:1px solid #9aa7b0;border-radius:4px}
+.on{background:#0e6f8f;color:#fff;border-color:#0e6f8f} code{background:#e3e8eb;padding:1px 4px;border-radius:3px}
+</style></head><body>
+<h1>Glider controller test</h1>
+<p id="status">No controller seen yet. Plug it in, then move a control or press a switch (browsers hide joysticks until they are touched).</p>
+<div id="axes"></div><div id="buttons"></div>
+<script>
+var names={0:"Roll (X)",1:"Pitch (Y)",2:"Rudder (Z)",3:"Airbrake (Rx)",4:"Wheel brake (Ry)",5:"Spare (Rz)"}, bn={0:"Wheel brake",1:"Trim",2:"Tow release",3:"Spare 4",4:"Spare 5"};
+function tick(){
+  var pads=navigator.getGamepads?navigator.getGamepads():[], gp=null;
+  for(var i=0;i<pads.length;i++){ if(pads[i]&&pads[i].axes.length>=4){gp=pads[i];break;} }
+  if(gp){
+    document.getElementById('status').innerHTML='Connected: <code>'+gp.id+'</code>, '+gp.axes.length+' axes, '+gp.buttons.length+' buttons. Axis order can differ between browsers; note which bar moves for which control.';
+    var a='';gp.axes.forEach(function(v,i){a+='<div class="row"><span>'+i+': '+(names[i]||'axis')+'</span><div class="bar"><i style="left:calc('+((v+1)*50)+'% - 2px)"></i></div><span>'+v.toFixed(3)+'</span></div>';});
+    document.getElementById('axes').innerHTML=a;
+    var b='';gp.buttons.forEach(function(x,i){ if(i<8) b+='<span class="btn'+(x.pressed?' on':'')+'">'+(i+1)+' '+(bn[i]||'')+'</span>';});
+    document.getElementById('buttons').innerHTML=b;
+  }
+  requestAnimationFrame(tick);
+}
+tick();
+</script></body></html>

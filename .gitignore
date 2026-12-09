@@ -1,0 +1,13 @@
+# Local API keys & secrets (never committed)
+local-secrets.json
+.env
+.env.*
+
+# OS / Python / Node artifacts
+.DS_Store
+__pycache__/
+*.py[cod]
+node_modules/
+
+# Duplicate download copy
+glider_controls_v0.7_1.zip

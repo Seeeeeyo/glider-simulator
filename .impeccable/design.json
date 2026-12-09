@@ -1,0 +1,130 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-08T19:33:00-07:00",
+  "title": "Design System: Cayley Glider",
+  "extensions": {
+    "colorMeta": {
+      "signal-orange": {
+        "role": "primary",
+        "displayName": "Wingtip Signal Orange",
+        "canonical": "#ff5b1f",
+        "tonalRamp": ["#3b1102", "#681f05", "#992f09", "#cc4111", "#ff5b1f", "#ff8457", "#ffb396", "#ffe3d8"]
+      },
+      "vario-lift": {
+        "role": "secondary",
+        "displayName": "Variometer Lift Green",
+        "canonical": "#38d66b",
+        "tonalRamp": ["#082c14", "#104f25", "#197738", "#26a650", "#38d66b", "#6be392", "#a3f0bc", "#ddfbe7"]
+      },
+      "tow-amber": {
+        "role": "tertiary",
+        "displayName": "Tow-Release Amber",
+        "canonical": "#f2b705",
+        "tonalRamp": ["#332600", "#5c4500", "#8a6700", "#bd8e02", "#f2b705", "#f7cc45", "#fae087", "#fdf3cf"]
+      },
+      "canopy-night": {
+        "role": "neutral",
+        "displayName": "Canopy Night",
+        "canonical": "#0b0e13",
+        "tonalRamp": ["#0b0e13", "#151a22", "#232a36", "#384152", "#566175", "#7d889c", "#b0b8c7", "#e4e7ee"]
+      },
+      "instrument-ivory": {
+        "role": "neutral",
+        "displayName": "Instrument Ivory",
+        "canonical": "#f5f3ec",
+        "tonalRamp": ["#21201c", "#3d3b35", "#5e5b53", "#858278", "#aba89e", "#cecbc2", "#e6e4dc", "#f5f3ec"]
+      }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display", "purpose": "Launch screen GLIDER masthead." },
+      "headline": { "displayName": "Headline", "purpose": "Interactive sailplane and world soaring-site selectors." },
+      "title": { "displayName": "Title", "purpose": "Drawer headers and primary tabular HUD figures." },
+      "body": { "displayName": "Body", "purpose": "Segmented flight options, METAR weather, and global search." },
+      "label": { "displayName": "Label", "purpose": "Uppercase row labels, flight-bar pills, and switch chips." }
+    },
+    "shadows": [
+      { "name": "hud-text-legibility", "value": "0 2px 10px rgba(0, 0, 0, 0.65)", "purpose": "Keeps HUD numerals legible directly over sunlit clouds and snowfields." }
+    ],
+    "motion": [
+      { "name": "ease-expo-out", "value": "cubic-bezier(0.16, 1, 0.3, 1)", "purpose": "Crisp launch screen fade and primary CTA hover response." }
+    ],
+    "breakpoints": [
+      { "name": "compact", "value": "720px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Launch Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "High-visibility launch trigger in wingtip signal orange.",
+      "html": "<button class=\"ds-btn-primary\" type=\"button\">LAUNCH FLIGHT</button>",
+      "css": ".ds-btn-primary { padding: 15px 44px; border-radius: 8px; font-family: \"Helvetica Neue\", Helvetica, Arial, sans-serif; font-size: 1.12rem; font-weight: 800; letter-spacing: -0.01em; text-transform: uppercase; background: #ff5b1f; color: #0b0e13; border: 0; cursor: pointer; transition: transform 0.14s cubic-bezier(0.16, 1, 0.3, 1), background 0.14s ease; } .ds-btn-primary:hover { transform: translateY(-1px); background: #ff713d; } .ds-btn-primary:focus-visible { outline: 2px solid #ff5b1f; outline-offset: 2px; }"
+    },
+    {
+      "name": "Ghost Cockpit Setup Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Secondary action opening the Pico hardware and iPad bezel drawer.",
+      "html": "<button class=\"ds-btn-ghost\" type=\"button\">Cockpit Controls &amp; iPad</button>",
+      "css": ".ds-btn-ghost { padding: 14px 22px; border-radius: 8px; border: 1px solid rgba(245, 243, 236, 0.34); background: rgba(11, 15, 21, 0.75); font-family: \"Helvetica Neue\", Helvetica, Arial, sans-serif; font-size: 0.92rem; font-weight: 700; color: #f5f3ec; cursor: pointer; transition: background 0.14s ease, border-color 0.14s ease; } .ds-btn-ghost:hover { background: rgba(245, 243, 236, 0.14); border-color: #f5f3ec; } .ds-btn-ghost:focus-visible { outline: 2px solid #ff5b1f; outline-offset: 2px; }"
+    },
+    {
+      "name": "World Location Search Field",
+      "kind": "input",
+      "refersTo": "input-search",
+      "description": "Global geocoding and ICAO search bar inside the location popover.",
+      "html": "<div class=\"ds-search\"><input class=\"ds-search-input\" placeholder=\"Search any peak, valley, city, ICAO, or lat, lon…\" /><button class=\"ds-search-go\" type=\"button\">Fly there</button></div>",
+      "css": ".ds-search { display: flex; gap: 10px; padding: 10px 12px; background: #10151d; border-bottom: 1px solid rgba(245, 243, 236, 0.18); } .ds-search-input { flex: 1; background: none; border: 0; color: #f5f3ec; font-family: \"Helvetica Neue\", Helvetica, Arial, sans-serif; font-size: 0.95rem; } .ds-search-input:focus-visible { outline: 2px solid #ff5b1f; outline-offset: 2px; } .ds-search-go { padding: 6px 14px; border-radius: 6px; border: 0; background: rgba(245, 243, 236, 0.12); color: #f5f3ec; font-size: 0.82rem; font-weight: 700; text-transform: uppercase; cursor: pointer; } .ds-search-go:hover { background: #ff5b1f; color: #0b0e13; }"
+    },
+    {
+      "name": "Segmented Soaring Selector",
+      "kind": "nav",
+      "refersTo": "nav-segmented",
+      "description": "Minimalist underline selector for launch method, thermals, weather, and map layer.",
+      "html": "<div class=\"ds-seg\"><button class=\"ds-seg-btn on\" type=\"button\">Aerotow</button><button class=\"ds-seg-btn\" type=\"button\">Winch</button><button class=\"ds-seg-btn\" type=\"button\">Soaring Aloft</button></div>",
+      "css": ".ds-seg { display: flex; gap: 16px; background: #0b0e13; padding: 8px 12px; } .ds-seg-btn { padding: 3px 0; background: none; border: 0; border-bottom: 2px solid transparent; font-family: \"Helvetica Neue\", Helvetica, Arial, sans-serif; font-size: 0.92rem; font-weight: 600; color: #b8b6ae; cursor: pointer; } .ds-seg-btn:hover { color: #f5f3ec; } .ds-seg-btn.on { color: #f5f3ec; border-bottom-color: #ff5b1f; }"
+    },
+    {
+      "name": "Hardware Switch Status Chip",
+      "kind": "chip",
+      "refersTo": "chip-status",
+      "description": "Live Pico GPIO microswitch indicator in the calibration drawer.",
+      "html": "<span class=\"ds-chip active\">B3 Tow Release (GP11)</span>",
+      "css": ".ds-chip { display: inline-block; padding: 4px 10px; border-radius: 6px; font-family: \"Helvetica Neue\", Helvetica, Arial, sans-serif; font-size: 0.74rem; font-weight: 700; background: rgba(245, 243, 236, 0.08); color: #b8b6ae; border: 1px solid transparent; } .ds-chip.active { background: rgba(56, 214, 107, 0.22); border-color: #38d66b; color: #f5f3ec; }"
+    },
+    {
+      "name": "Hardware Telemetry Container",
+      "kind": "card",
+      "refersTo": "card-drawer",
+      "description": "Frosted dark binnacle container for live Hall-sensor axis calibration.",
+      "html": "<div class=\"ds-card\"><strong>Stick Force-Feel Servo (GP14)</strong><p>Dynamic pressure stiffness q: 42%</p></div>",
+      "css": ".ds-card { padding: 18px 20px; background: rgba(11, 15, 21, 0.88); border: 1px solid rgba(245, 243, 236, 0.34); border-radius: 12px; color: #f5f3ec; font-family: \"Helvetica Neue\", Helvetica, Arial, sans-serif; } .ds-card p { margin-top: 6px; font-size: 0.82rem; color: #b8b6ae; font-variant-numeric: tabular-nums; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Winter Dial & Open Canopy",
+    "overview": "Cayley Glider inherits the austere clarity of German sailplane instrumentation—matte black Winter mechanical bezels, high-contrast ivory numerals, and functional DIN/ICAO control color-coding—set directly against a sunlit whole-Earth 3D atmosphere. The interface never competes with the sky: on the launch screen, typography anchors the lower-left periphery while the real Alpine valley and parked ASK 21 fill the viewport; in flight, chrome recedes to tabular corner telemetry or vanishes completely in Canopy-Only mode behind a physical iPad bezel.\n\nIt rejects SaaS dashboard grids, decorative neon cyber-glows, and multi-layered modal chrome. Every color corresponds to a physical cockpit cue: high-visibility anti-collision orange on wingtips and primary launch actions, variometer lift green, and tow-release yellow.",
+    "keyCharacteristics": [
+      "Viewport-first spatial restraint: The 3D sky, satellite terrain, and canopy yaw string own 100% of the canvas; UI floats on directional dark scrims or compact translucent binnacles.",
+      "ICAO cockpit color semantics: Signal orange (#ff5b1f) marks active flight selections and Speed-to-Fly bugs; lift green (#38d66b) marks positive Total-Energy climb and connected hardware; tow amber (#f2b705) marks active aerotow/winch release controls and TPU wheel-brake squeeze.",
+      "Instrument-grade legibility at arm's length: Designed to read cleanly from 70 cm inside a wooden home-cockpit frame as well as on an iPad behind a 3D-printed PETG bezel."
+    ],
+    "rules": [
+      { "name": "The Cockpit Color-Code Rule", "body": "Never use signal green, amber, or orange as arbitrary decoration; green means lift or live hardware, yellow/amber means tow release or wheel brake, and orange means primary flight command.", "section": "colors" },
+      { "name": "The Warm Ivory Rule", "body": "Never use pure #ffffff with #808080 gray on UI chrome; warm ivory (#f5f3ec) and warm mist (#b8b6ae) prevent halation against bright cumulus clouds.", "section": "colors" },
+      { "name": "The Tabular Telemetry Rule", "body": "Every live flight number, axis percentage, METAR figure, and heading readout must set font-variant-numeric: tabular-nums so columns never shift during 30 Hz updates.", "section": "typography" },
+      { "name": "The Single-Boundary Rule", "body": "Declare container elevation once—with a crisp translucent border over backdrop blur, never pairing a 1px border with a wide outer box-shadow.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do preserve exact millimeter coordinates (wide 260×155 mm and compact 190×142 mm) in panel/gauges.js so rendered dials align behind physical 3D-printed bezels.",
+      "Do keep functional UI text at or above 11.5px (0.72rem) and display tracking no tighter than -0.035em.",
+      "Do keep the canopy yaw string visible in Canopy-Only Home-Cockpit mode while hiding the 3D mushroom pedestal."
+    ],
+    "donts": [
+      "Don't place eyebrow or kicker labels above headings; let headings carry their own hierarchy.",
+      "Don't use emoji or Unicode symbols as icons; use geometric CSS/SVG primitives or clear aviation labels.",
+      "Don't obscure the center horizon with persistent banners, cards, or HUD boxes during flight."
+    ]
+  }
+}

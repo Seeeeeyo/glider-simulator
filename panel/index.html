@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<title>Glider instrument panel</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+canvas{display:block;width:100vw;height:100vh}
+#hud{position:fixed;left:10px;bottom:8px;font:12px system-ui,sans-serif;color:#7d858d}
+#hud b{color:#f0a020;font-weight:600}
+#bar{position:fixed;right:10px;bottom:8px;display:none;gap:8px}
+#bar button{font:15px system-ui,sans-serif;padding:10px 14px;border-radius:6px;border:1px solid #555;background:#1c1f23;color:#e8e8e8}
+</style></head><body>
+<canvas id="c"></canvas><div id="hud"></div>
+<div id="bar"><button data-k="-">Smaller</button><button data-k="+">Larger</button><button data-k="r">100 mm ruler</button><button data-k="u">Units</button><button data-k="l">Layout</button><button data-k="a" id="abtn">Vario sound: off</button></div>
+<script src="gauges.js"></script>
+<script>
+// Instrument panel page. Put this folder inside the simulator's folder so both pages share one web address,
+// open it full-screen (F11) on the small monitor behind the bezel, and load telemetry.js in the simulator page.
+// Keys: + / - resize the instruments, R shows a 100 mm ruler for sizing, U switches knots/feet and km/h/metres,
+// L switches between the six-gauge and five-gauge layouts (chosen automatically from the screen size by default),
+// A turns the audio variometer on or off (browsers only allow sound after a tap or key press).
+var cv = document.getElementById('c'), ctx = cv.getContext('2d'), hud = document.getElementById('hud');
+var store = function (k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } };
+var q = new URLSearchParams(location.search);
+var ppm = +(q.get('ppm') || store('ppm') || (navigator.maxTouchPoints > 1 ? 5.2 : 4.36));   // pixels per mm: about 5.2 on iPads, 4.36 on a 13.3 inch 1080p monitor
+var layoutPref = q.get('layout') || store('layout') || 'auto';
+var units = q.get('units') || store('units') || 'metric', ruler = false, last = null, lastAt = 0;
+function fit() { var k = window.devicePixelRatio || 1; cv.width = innerWidth * k; cv.height = innerHeight * k; }
+addEventListener('resize', fit); fit();
+addEventListener('keydown', function (e) {
+  if (e.key === '+' || e.key === '=') ppm *= 1.01; else if (e.key === '-') ppm /= 1.01;
+  else if (e.key === 'r' || e.key === 'R') ruler = !ruler; else if (e.key === 'u' || e.key === 'U') units = units === 'imperial' ? 'metric' : 'imperial';
+  else if (e.key === 'a' || e.key === 'A') { toggleAudio(); return; }
+  else if (e.key === 'l' || e.key === 'L') layoutPref = { auto: 'wide', wide: 'compact', compact: 'auto' }[layoutPref] || 'auto'; else return;
+  store('ppm', ppm.toFixed(4)); store('units', units); store('layout', layoutPref);
+});
+function got(d) { last = d; lastAt = performance.now(); }
+try { new BroadcastChannel('glider-panel').onmessage = function (e) { got(e.data); }; } catch (e) {}
+// On another device (iPad): listen to panel_server.py on the PC instead.
+try { var es = new EventSource('/telemetry.stream'); es.onmessage = function (e) { try { got(JSON.parse(e.data)); } catch (x) {} }; } catch (e) {}
+// Touch controls (no keyboard on a tablet): tap the screen to show or hide them.
+var bar = document.getElementById('bar');
+cv.addEventListener('click', function () { bar.style.display = bar.style.display === 'flex' ? 'none' : 'flex';
+  if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(function () {}); });
+bar.addEventListener('click', function (e) { var k = e.target.getAttribute('data-k'); if (k) dispatchEvent(new KeyboardEvent('keydown', { key: k })); });
+// Audio variometer: beeps in lift (higher and faster as it strengthens), a steady low tone in strong sink, silent in between.
+var ac = null, osc = null, gain = null, audioOn = false, beepUntil = 0, nextBeep = 0;
+function toggleAudio() {
+  audioOn = !audioOn;
+  if (audioOn && !ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); osc = ac.createOscillator(); gain = ac.createGain();
+    osc.type = 'sine'; gain.gain.value = 0; osc.connect(gain); gain.connect(ac.destination); osc.start(); } catch (e) { audioOn = false; } }
+  if (ac && ac.state === 'suspended') ac.resume();
+  if (!audioOn && gain) gain.gain.value = 0;
+  document.getElementById('abtn').textContent = 'Vario sound: ' + (audioOn ? 'on' : 'off');
+}
+function vario(now, climb) {
+  if (!audioOn || !ac) return;
+  var t = ac.currentTime, on = false;
+  if (climb > 0.2) {
+    osc.frequency.setTargetAtTime(600 + 130 * Math.min(climb, 6), t, 0.03);
+    var period = Math.max(110, 560 - 80 * Math.min(climb, 5));
+    if (now >= nextBeep) { beepUntil = now + period * 0.5; nextBeep = now + period; }
+    on = now < beepUntil;
+  } else if (climb < -2.5) { osc.frequency.setTargetAtTime(Math.max(180, 300 + 25 * climb), t, 0.05); on = true; }
+  gain.gain.setTargetAtTime(on ? 0.18 : 0, t, 0.012);
+}
+function frame(now) {
+  var k = window.devicePixelRatio || 1, live = last && now - lastAt < 2000, d = live ? last : GliderGauges.demo(now / 1000);
+  var layout = layoutPref === 'auto' ? GliderGauges.pickLayout(innerWidth / ppm, innerHeight / ppm) : layoutPref;
+  GliderGauges.drawPanel(ctx, cv.width, cv.height, ppm * k, d, units, layout);
+  vario(now, d.te === undefined ? d.vs : d.te);
+  if (ruler) { var L = 100 * ppm * k, x = (cv.width - L) / 2, y = cv.height / 2; ctx.fillStyle = '#f0a020'; ctx.fillRect(x, y - 2 * k, L, 4 * k);
+    ctx.font = 16 * k + 'px system-ui'; ctx.textAlign = 'center'; ctx.fillText('This bar should measure 100 mm. Press + or - until it does.', cv.width / 2, y - 14 * k); }
+  hud.innerHTML = (live ? 'Live telemetry' : '<b>DEMO</b> (no telemetry from the simulator)') + ' &middot; ' + ppm.toFixed(2) + ' px/mm &middot; ' + units + ' &middot; ' + layout + ' layout' + (layoutPref === 'auto' ? ' (auto)' : '');
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script></body></html>

@@ -3,8 +3,40 @@
 // One model serves both views: the cockpit is the inside of this same shell.
 // Local axes: +X right, +Y up, -Z nose. Origin at the centre of gravity.
 import * as THREE from '../vendor/three.module.js';
+import { GLTFLoader } from '../vendor/tiles-3d.module.js';
 import C172S from './aircraft/c172s.js';
 import { GlassRain } from './glass-rain.js';
+
+const gltfLoader = new GLTFLoader();
+
+const LIVERY_REG = {
+  ask21:   { reg: 'HB-3421', comp: '21' },
+  discus2: { reg: 'D-8194',  comp: 'D2' },
+  ventus2: { reg: 'F-CJLA',  comp: 'V2' },
+  asg29:   { reg: 'OE-5620', comp: '29' },
+  arcus:   { reg: 'HB-2907', comp: 'AR' },
+  js1:     { reg: 'ZS-JS1',  comp: 'J1' },
+  fox:     { reg: 'SP-FOX',  comp: 'FX' },
+  dr400:   { reg: 'F-GDRT',  comp: 'TUG' },
+};
+
+function makeTailDecal(reg, comp) {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 192;
+  const x = c.getContext('2d');
+  x.clearRect(0, 0, 256, 192);
+  x.fillStyle = '#141920';
+  x.font = '900 84px "Helvetica Neue", Arial, sans-serif';
+  x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText(comp, 128, 74);
+  x.font = '700 32px ui-monospace, monospace';
+  x.fillStyle = '#2a3340';
+  x.fillText(reg, 128, 146);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+}
 
 const D2R = Math.PI / 180;
 export const PROP_Y = 0.10;
@@ -264,9 +296,16 @@ export function buildAircraft(def = C172S) {
   const wing = new THREE.Mesh(loft(spanCuts.map((x) => ({ le: [x, wingY(x), leZ(x)], chord: chord(x), inc: inc(x) })), wingProfile), paint);
   wing.castShadow = wing.receiveShadow = true;
   group.add(wing);
+  const wingPos = wing.geometry.getAttribute('position');
+  const wingBaseY = new Float32Array(wingPos.count);
+  for (let i = 0; i < wingPos.count; i++) wingBaseY[i] = wingPos.getY(i);
+  const tips = [];
   for (const sd of [-1, 1]) {
     const tip = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), accent);
-    tip.scale.set(0.11, 0.06 * chord(half) / 1.13, 0.46 * chord(half)); tip.position.set(sd * half, wingY(half) + 0.01, leZ(half) + 0.44 * chord(half)); tip.castShadow = true;
+    const ty = wingY(half) + 0.01;
+    tip.scale.set(0.11, 0.06 * chord(half) / 1.13, 0.46 * chord(half)); tip.position.set(sd * half, ty, leZ(half) + 0.44 * chord(half)); tip.castShadow = true;
+    tip.userData.baseY = ty;
+    tips.push(tip);
     group.add(tip);
   }
   const tAt = (x) => (wingProfile[12][1] - wingProfile[13][1]) * chord(x) + 0.012;
@@ -293,6 +332,7 @@ export function buildAircraft(def = C172S) {
       topCap.position.y = 0.002;
       spGroup.add(blade, topCap);
       spGroup.userData.baseY = sy;
+      spGroup.userData.spanFrac = (xm / half) * (xm / half);
       parts.spoilers.push(spGroup);
       group.add(spGroup);
     }
@@ -414,11 +454,132 @@ export function buildAircraft(def = C172S) {
     landing: lamp(0xfff2d8, -half * 0.53, wingY(half * 0.53) - 0.02, leZ(half * 0.53) - 0.02, 1.3),
   };
 
-  let spin = 0;
+  let spin = 0, wingFlex = 0, lastWingFlex = 0;
+  const tipLightBaseY = wingY(half);
+  const exterior = [skin, stripe];
+
+  // Optional high-detail articulated Blender PBR GLB upgrade for all 7 sailplanes + Robin DR400 tug
+  let glbRig = null;
+  if (def.id && LIVERY_REG[def.id]) {
+    const procChildren = group.children.filter((ch) => ch !== rainGlass && ch !== glass && !Object.values(lights).includes(ch));
+    gltfLoader.load(`assets/${def.id}.glb`, (gltf) => {
+      const model = gltf.scene;
+      const rig = {
+        model, wingPos: null, wingBaseY: null, winglets: [],
+        ailL: null, ailR: null, flaps: [], airbrakes: [],
+        elev: null, rudder: null, gear: null, wheels: [], canopyGlass: null,
+        pilot: null, coaming: null, prop: null,
+      };
+      const glbExt = [];
+      model.traverse((node) => {
+        if (node.isMesh) {
+          node.castShadow = true;
+          node.receiveShadow = true;
+        }
+        const nm = node.name || '';
+        if (nm === 'Wing_Main' && node.isMesh && node.geometry) {
+          rig.wingPos = node.geometry.getAttribute('position');
+          rig.wingBaseY = new Float32Array(rig.wingPos.count);
+          for (let i = 0; i < rig.wingPos.count; i++) rig.wingBaseY[i] = rig.wingPos.getY(i);
+        } else if (nm === 'Winglet_L' || nm === 'Winglet_R') {
+          node.userData.baseY = node.position.y;
+          rig.winglets.push(node);
+        } else if (nm === 'Aileron_L') rig.ailL = node;
+        else if (nm === 'Aileron_R') rig.ailR = node;
+        else if (nm === 'Flap_L' || nm === 'Flap_R') rig.flaps.push(node);
+        else if (nm === 'Airbrake_L' || nm === 'Airbrake_R') {
+          node.userData.baseY = node.position.y;
+          const afMid = def.wing.spoiler ? 0.5 * (def.wing.spoiler.y0 + def.wing.spoiler.y1) : half * 0.4;
+          node.userData.spanFrac = (afMid / half) * (afMid / half);
+          rig.airbrakes.push(node);
+        } else if (nm === 'Elevator') rig.elev = node;
+        else if (nm === 'Rudder') rig.rudder = node;
+        else if (nm === 'Gear_Group') rig.gear = node;
+        else if (nm === 'Main_Wheel' || nm === 'Nose_Wheel' || nm === 'Tail_Wheel') rig.wheels.push(node);
+        else if (nm === 'Pilot_Figure') rig.pilot = node;
+        else if (nm === 'Cockpit_Coaming') rig.coaming = node;
+        else if (nm === 'Prop_Group') rig.prop = node;
+        else if (nm === 'Canopy_Glass' && node.isMesh && node.material) {
+          node.material = new THREE.MeshPhysicalMaterial({
+            color: 0x162b3e,
+            roughness: 0.04,
+            metalness: 0.15,
+            clearcoat: 1.0,
+            clearcoatRoughness: 0.02,
+            reflectivity: 1.0,
+            transparent: true,
+            opacity: 0.42,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+          });
+          node.castShadow = false;
+          rig.canopyGlass = node;
+        } else if (nm === 'Fuselage' || nm === 'Nose_Accent' || nm === 'Canopy_Frame') {
+          glbExt.push(node);
+        }
+      });
+      // Add competition ID & registration decals on both sides of the vertical fin for sailplanes
+      if (!def.engine && def.fin) {
+        const info = LIVERY_REG[def.id];
+        const decalMat = makeTailDecal(info.reg, info.comp);
+        const finZ = -def.fin.xLE + def.fin.chord[0] * 0.38;
+        const finY = (def.fin.h0 + def.fin.h1) * 0.56;
+        for (const sd of [-1, 1]) {
+          const dec = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.42), decalMat);
+          dec.position.set(sd * 0.062, finY, finZ);
+          dec.rotation.y = sd > 0 ? Math.PI / 2 : -Math.PI / 2;
+          model.add(dec);
+        }
+      }
+      // Replace procedural exterior & remove old procedural lining so main.js never toggles them back on
+      exterior.length = 0;
+      exterior.push(...glbExt);
+      for (const ch of procChildren) ch.visible = false;
+      if (lining.parent) lining.parent.remove(lining);
+      glass.visible = false;
+      if (!def.engine && lights.landing) lights.landing.visible = false;
+      group.add(model);
+      glbRig = rig;
+    }, undefined, () => {
+      // Silent fallback to procedural airframe if GLB is unavailable
+    });
+  }
+
+  const eyePos = new THREE.Vector3(...plan.eye);
+  if (!def.engine && def.id) {
+    // Align pilot eye & 3D instrument pedestal snugly inside the sculpted GLB bubble canopy
+    const twoSeat = !def.cockpit || !def.cockpit.singleSeat;
+    eyePos.set(0, twoSeat ? 0.43 : 0.36, twoSeat ? -1.16 : -0.82);
+  }
   return {
-    group, parts, lights, glass, rainGlass, lining, exterior: [skin, stripe], eye: new THREE.Vector3(...plan.eye),
+    group, parts, lights, glass, rainGlass, lining, exterior, eye: eyePos,
     // o: flight model outputs; ctl: controls; night 0..1; light: how brightly the scene is lit
     update(o, ctl, dt, time, night, light = 1, gearPos = 1) {
+      // Physically-driven fiberglass wing flex under G-load (parabolic cantilever bend)
+      if (!def.engine && half > 6) {
+        const targetFlex = THREE.MathUtils.clamp(((o.gLoad ?? 1) - 1) * 0.24, -0.22, 0.72);
+        wingFlex += (targetFlex - wingFlex) * Math.min(1, dt * 9);
+        if (Math.abs(wingFlex - lastWingFlex) > 0.0015) {
+          lastWingFlex = wingFlex;
+          const invH2 = 1 / (half * half);
+          for (let i = 0; i < wingPos.count; i++) {
+            const x = wingPos.getX(i);
+            wingPos.setY(i, wingBaseY[i] + wingFlex * x * x * invH2);
+          }
+          wingPos.needsUpdate = true;
+          for (const tip of tips) tip.position.y = tip.userData.baseY + wingFlex;
+          if (glbRig && glbRig.wingPos) {
+            const wp = glbRig.wingPos, wb = glbRig.wingBaseY;
+            for (let i = 0; i < wp.count; i++) {
+              const x = wp.getX(i);
+              wp.setY(i, wb[i] + wingFlex * x * x * invH2);
+            }
+            wp.needsUpdate = true;
+            for (const wl of glbRig.winglets) wl.position.y = wl.userData.baseY + wingFlex;
+          }
+          lights.navL.position.y = lights.navR.position.y = lights.strobeL.position.y = lights.strobeR.position.y = tipLightBaseY + wingFlex;
+        }
+      }
       if (parts.prop) {
         spin += o.rpm * (Math.PI / 30) * dt;
         parts.prop.rotation.z = -spin;
@@ -431,10 +592,12 @@ export function buildAircraft(def = C172S) {
       const fl = o.flapPos * (def.wing.flap ? def.wing.flap.detents[def.wing.flap.detents.length - 1] : 0) * D2R;
       for (const f of parts.flaps) f.pivot.rotation.x = fl;
       const sp = THREE.MathUtils.clamp(ctl.spoiler || 0, 0, 1);
-      for (const s of parts.spoilers) s.position.y = s.userData.baseY + sp * 0.132;
+      for (const s of parts.spoilers) s.position.y = s.userData.baseY + wingFlex * (s.userData.spanFrac || 0) + sp * 0.132;
       const r = ctl.roll, A = def.wing.aileron;
-      parts.ailR.pivot.rotation.x = -(r > 0 ? r * A.up : r * A.down) * D2R;
-      parts.ailL.pivot.rotation.x = (r > 0 ? r * A.down : r * A.up) * D2R;
+      const ailRDefl = -(r > 0 ? r * A.up : r * A.down) * D2R;
+      const ailLDefl = (r > 0 ? r * A.down : r * A.up) * D2R;
+      parts.ailR.pivot.rotation.x = ailRDefl;
+      parts.ailL.pivot.rotation.x = ailLDefl;
       for (const e of parts.elevs) e.pivot.rotation.x = o.elevator || 0;
       if (parts.stab) parts.stab.rotation.x = o.elevator || 0;
       parts.rudder.pivot.rotation.x = o.rudder || 0;
@@ -443,6 +606,26 @@ export function buildAircraft(def = C172S) {
       for (const w of parts.wheels) w.rotation.x -= roll;
       parts.gear.visible = gearPos > 0.05;
       parts.gear.scale.y = 0.3 + 0.7 * gearPos;
+
+      // Drive articulated PBR GLB sailplane control surfaces & canopy glass
+      if (glbRig) {
+        if (glbRig.ailR) glbRig.ailR.rotation.x = ailRDefl;
+        if (glbRig.ailL) glbRig.ailL.rotation.x = ailLDefl;
+        for (const f of glbRig.flaps) f.rotation.x = fl;
+        for (const ab of glbRig.airbrakes) ab.position.y = ab.userData.baseY + wingFlex * (ab.userData.spanFrac || 0) + sp * 0.082;
+        if (glbRig.elev) glbRig.elev.rotation.x = o.elevator || 0;
+        if (glbRig.rudder) glbRig.rudder.rotation.y = -(o.rudder || 0);
+        if (glbRig.gear) {
+          glbRig.gear.visible = gearPos > 0.05;
+          glbRig.gear.scale.y = 0.3 + 0.7 * gearPos;
+        }
+        for (const w of glbRig.wheels) w.rotation.x -= roll;
+        if (glbRig.prop) glbRig.prop.rotation.z = -spin;
+        const inCockpitView = glass.material.opacity < 0.12;
+        if (glbRig.pilot) glbRig.pilot.visible = !inCockpitView;
+        if (glbRig.coaming) glbRig.coaming.visible = !inCockpitView;
+        if (glbRig.canopyGlass) glbRig.canopyGlass.material.opacity = inCockpitView ? 0.05 : 0.42;
+      }
       // nav lights steady, beacon and strobes flashing
       const lit = 0.22 + 0.78 * night;
       const beat = (time % 1.2) < 0.09 ? 1 : 0, strobe = ((time + 0.35) % 1.1) < 0.045 || ((time + 0.2) % 1.1) < 0.045 ? 1 : 0;

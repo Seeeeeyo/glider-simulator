@@ -153,8 +153,8 @@ export class Air {
     const n = fm.pos[0], e = fm.pos[1];
     const gh = this.ground(n, e);
     const m = this.meanWind(alt);
-    // surface layer: wind falls off logarithmically toward the ground
-    const shear = agl < 10 ? Math.log((Math.max(agl, 0.3) + 0.03) / 0.03) / Math.log(10.03 / 0.03) : 1;
+    // surface layer: wind falls off logarithmically in the lowest 35 m AGL (realistic approach wind gradient)
+    const shear = agl < 35 ? Math.log((Math.max(agl, 0.3) + 0.05) / 0.05) / Math.log(35.05 / 0.05) : 1;
     o.n = m.n * shear; o.e = m.e * shear;
 
     // 1. Orographic ridge lift + mountain lee wave off the real DEM terrain
@@ -199,11 +199,13 @@ export class Air {
     const c = w.clouds.low;
     const inCloud = alt > c.base && alt < c.top ? c.cover : 0;
     const belowBase = alt < c.base ? 1 : Math.exp(-(alt - c.base) / 600);
+    const rotor = ridge < -1.1 && agl < 750 && m.spd > 6.5 ? Math.min(2.2, (-ridge - 1.1) * 0.45 * (m.spd / 12)) : 0;
     const sigma = 0.06 * s10 * Math.exp(-agl / 700)
       + 0.26 * Math.max(0, w.gust - s10) * Math.exp(-agl / 1100)
       + 0.35 * w.convective * belowBase * Math.min(1, agl / 120)
       + inCloud * (0.35 + 0.6 * w.convective)
       + Math.abs(ridge) * 0.20
+      + rotor
       + Math.abs(spanRoll) * 1.2;
     this.sigma = sigma;
     const V = Math.max(fm.out.tas, 15);

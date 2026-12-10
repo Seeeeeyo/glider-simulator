@@ -336,6 +336,29 @@ class XCComputer {
       }
     }
 
+    // FLARM AI Glider Traffic (triangles + relative altitude in meters)
+    if (d.traffic) {
+      x.font = 'bold 9px ui-monospace, monospace';
+      x.textAlign = 'left';
+      for (let i = 0; i < d.traffic.length; i++) {
+        const tr = d.traffic[i];
+        const [px, py] = toMap(tr.e - d.e, tr.n - d.n);
+        if (px < 6 || px > w - 6 || py < 36 || py > h - 30) continue;
+        const col = tr.threat >= 2 ? '#ff3b30' : tr.threat === 1 ? '#ffb300' : '#40d8ff';
+        x.save();
+        x.translate(px, py);
+        x.rotate((tr.hdg || 0) - (d.heading || 0));
+        x.fillStyle = col;
+        x.beginPath();
+        x.moveTo(0, -6); x.lineTo(4.5, 5); x.lineTo(0, 2.5); x.lineTo(-4.5, 5);
+        x.closePath(); x.fill();
+        x.restore();
+        const dAlt = Math.round(tr.dV || 0);
+        x.fillStyle = col;
+        x.fillText(`${dAlt >= 0 ? '+' : ''}${dAlt}`, px + 6, py + 3);
+      }
+    }
+
     // Runways
     if (d.runways) {
       x.strokeStyle = '#f4f4ee'; x.lineWidth = 2.5;
@@ -353,6 +376,43 @@ class XCComputer {
         const [px, py] = toMap(p.e - d.e, p.n - d.n);
         x.fillStyle = p.te > 0.6 ? '#3ee075' : p.te > 0.05 ? '#f5b82e' : '#4a86c8';
         x.beginPath(); x.arc(px, py, 2.3, 0, 7); x.fill();
+      }
+    }
+
+    // XC Task leg lines & turnpoint cylinders
+    if (d.xcTask && d.xcTask.enabled && d.xcTask.waypoints.length) {
+      const wps = d.xcTask.waypoints;
+      x.strokeStyle = 'rgba(245, 184, 46, 0.72)'; x.lineWidth = 2;
+      x.setLineDash([5, 4]);
+      x.beginPath();
+      x.moveTo(mx, my);
+      for (let i = d.xcTask.activeIdx; i < wps.length; i++) {
+        const [wx, wy] = toMap(wps[i].e - d.e, wps[i].n - d.n);
+        x.lineTo(wx, wy);
+      }
+      x.stroke();
+      x.setLineDash([]);
+      for (let i = 0; i < wps.length; i++) {
+        const [wx, wy] = toMap(wps[i].e - d.e, wps[i].n - d.n);
+        const isAct = i === d.xcTask.activeIdx;
+        x.strokeStyle = isAct ? '#3ee075' : 'rgba(245, 184, 46, 0.55)';
+        x.lineWidth = isAct ? 2.2 : 1.3;
+        x.beginPath(); x.arc(wx, wy, Math.max(6, wps[i].r * scale), 0, 7); x.stroke();
+      }
+    }
+
+    // Thermal Assistant donut around glider when circling (bright green on strongest lift sector)
+    if (d.thermalBins && d.circling) {
+      const rIn = 22;
+      for (let i = 0; i < 12; i++) {
+        const lift = d.thermalBins[i];
+        if (Math.abs(lift) < 0.15) continue;
+        const a0 = (i / 12) * Math.PI * 2 - (d.heading || 0) - Math.PI / 2 - Math.PI / 12;
+        const a1 = a0 + Math.PI / 6;
+        const thick = Math.min(11, Math.abs(lift) * 3.2);
+        x.strokeStyle = lift > 0 ? 'rgba(62, 224, 117, 0.78)' : 'rgba(74, 134, 200, 0.65)';
+        x.lineWidth = thick;
+        x.beginPath(); x.arc(mx, my, rIn + thick * 0.5, a0, a1); x.stroke();
       }
     }
 

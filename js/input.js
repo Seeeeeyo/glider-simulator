@@ -94,7 +94,8 @@ export class Input {
       const rate = (Math.abs(target) > Math.abs(cur) || target * cur < 0 ? up : down) * dt;
       return cur + clamp(target - cur, -rate, rate);
     };
-    const pitchKey = (k.has('ArrowDown') ? 1 : 0) - (k.has('ArrowUp') ? 1 : 0);
+    let pitchKey = (k.has('ArrowDown') ? 1 : 0) - (k.has('ArrowUp') ? 1 : 0);
+    if (this.cfg.invertPitch) pitchKey = -pitchKey;
     const rollKey = (k.has('ArrowRight') ? 1 : 0) - (k.has('ArrowLeft') ? 1 : 0);
     const yawKey = (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0);
     const y = this.yoke;

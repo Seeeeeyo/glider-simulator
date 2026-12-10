@@ -4,7 +4,8 @@ export class Sound {
     this.ctx = null;
     this.node = null;
     this.muted = false;
-    this.varioOn = true;       // audio variometer enabled by default in a sailplane (toggle with 'A')
+    this.varioMode = 'vario';  // 'vario' | 'stf' (Auto Speed-to-Fly) | 'off'
+    this.varioOn = true;
     this.ready = false;
   }
   async start() {
@@ -20,8 +21,15 @@ export class Sound {
     } catch (err) { console.warn('audio unavailable', err); }
   }
   setLevel(v) { if (this.ready) this.gain.gain.setTargetAtTime(this.muted ? 0 : v, this.ctx.currentTime, 0.15); }
-  toggleVario() { this.varioOn = !this.varioOn; return this.varioOn; }
-  update(params) { if (this.ready) this.node.port.postMessage({ ...params, varioOn: this.varioOn ? 1 : 0 }); }
+  toggleVario() {
+    const order = { vario: 'stf', stf: 'off', off: 'vario' };
+    this.varioMode = order[this.varioMode] || 'vario';
+    this.varioOn = this.varioMode !== 'off';
+    return this.varioMode;
+  }
+  update(params) {
+    if (this.ready) this.node.port.postMessage({ ...params, varioOn: this.varioOn ? 1 : 0, stfMode: this.varioMode === 'stf' ? 1 : 0 });
+  }
   touch(strength) { if (this.ready) this.node.port.postMessage({ touch: strength }); }
   clunk(strength = 1) { if (this.ready) this.node.port.postMessage({ clunk: strength }); }
 }

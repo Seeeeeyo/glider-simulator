@@ -18,6 +18,8 @@ import { AIRCRAFT, DEFAULT_AIRCRAFT } from './aircraft/index.js';
 import { live, setImagerySource } from './config.js';
 import { AIRPORTS, resolveAirport, searchWorldPlaces, layoutRunways, pickRunway, RunwayLights, loadRunwayData } from './airports.js';
 import { ThermalField, ThermalVisuals, LaunchSystem, GlideComputer, THERMAL_PRESETS } from './soaring.js';
+import { SkyLife, IgcLogger } from './skylife.js';
+import { XcTask } from './xc-task.js';
 import { HardwareBridge } from './hardware.js';
 import { GooglePhotorealisticTiles, getSavedGoogleKey, saveGoogleKey, isGoogleKeyCleared } from './google-tiles.js';
 
@@ -66,6 +68,9 @@ const air = new Air();
 const thermals = new ThermalField();
 air.thermals = thermals;
 const thermalVis = new ThermalVisuals(world);
+const skyLife = new SkyLife(world);
+const xcTask = new XcTask(world);
+const igc = new IgcLogger();
 const launch = new LaunchSystem(world);
 const glide = new GlideComputer();
 const hw = new HardwareBridge();
@@ -79,39 +84,40 @@ const storedQuality = (() => { try { return localStorage.getItem('glider.quality
 
 const QUALITY_PRESETS = {
   ultra: {
-    label: 'Ultra · RTX 4090',
-    targetWidth: 3840, maxWidth: 4096, maxHeight: 2560, maxScale: 3.0,
-    cloudScale: 0.72, sharpness: 0.68, shadowSize: 4096, autoDowngrade: false,
-    tiles: { errorTarget: 4.0, cacheBytes: Math.round(2.2 * 1024 * 1024 * 1024), dracoWorkers: 8, parseJobs: 12, downloadJobs: 36 },
+    label: 'Ultra · Native 60–144 FPS',
+    targetWidth: 2560, maxWidth: 3840, maxHeight: 2160, maxScale: 2.0,
+    cloudScale: 0.45, sharpness: 0.62, shadowSize: 2048, autoDowngrade: true,
+    tiles: { errorTarget: 6.0, cacheBytes: Math.round(1.8 * 1024 * 1024 * 1024), dracoWorkers: 8, parseJobs: 10, downloadJobs: 32 },
   },
   high: {
-    label: 'High · Retina',
-    targetWidth: 2560, maxWidth: 3200, maxHeight: 2000, maxScale: 2.0,
-    cloudScale: 0.55, sharpness: 0.45, shadowSize: 2048, autoDowngrade: false,
-    tiles: { errorTarget: 8.0, cacheBytes: Math.round(1.1 * 1024 * 1024 * 1024), dracoWorkers: 6, parseJobs: 8, downloadJobs: 28 },
+    label: 'High · Crisp',
+    targetWidth: 1920, maxWidth: 2560, maxHeight: 1600, maxScale: 1.5,
+    cloudScale: 0.38, sharpness: 0.45, shadowSize: 2048, autoDowngrade: true,
+    tiles: { errorTarget: 10.0, cacheBytes: Math.round(1.0 * 1024 * 1024 * 1024), dracoWorkers: 6, parseJobs: 8, downloadJobs: 26 },
   },
   balanced: {
-    label: 'Balanced',
-    targetWidth: 1920, maxWidth: 2560, maxHeight: 1600, maxScale: 1.35,
-    cloudScale: 0.42, sharpness: 0.25, shadowSize: 2048, autoDowngrade: true,
-    tiles: { errorTarget: 16.0, cacheBytes: 420 * 1024 * 1024, dracoWorkers: 4, parseJobs: 5, downloadJobs: 22 },
+    label: 'Balanced · Max FPS',
+    targetWidth: 1600, maxWidth: 1920, maxHeight: 1200, maxScale: 1.0,
+    cloudScale: 0.30, sharpness: 0.25, shadowSize: 1024, autoDowngrade: true,
+    tiles: { errorTarget: 16.0, cacheBytes: 420 * 1024 * 1024, dracoWorkers: 4, parseJobs: 5, downloadJobs: 20 },
   },
 };
 
-const isSoftwareGl = (() => {
+const gpuRendererName = (() => {
   try {
     const gl = renderer.getContext();
     const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-    const name = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
-    return /SwiftShader|llvmpipe|Software/i.test(String(name || ''));
-  } catch (e) { return false; }
+    return String((dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) || 'WebGL GPU');
+  } catch (e) { return 'WebGL GPU'; }
 })();
+const isSoftwareGl = /SwiftShader|llvmpipe|Software/i.test(gpuRendererName);
 
 const S = {
   mode: 'menu', view: 'orbit', cockpitView: 'cockpit', paused: false, token: 0,
   airport: null, geo: null, terrain: null, scenery: null, lights: null, runways: [], dep: null,
   aircraftId: DEFAULT_AIRCRAFT, def: null,
-  weatherMode: 'fair', weather: null, timeMode: 'noon', date: new Date(), startMode: 'aerotow',
+  weatherMode: 'fair', weather: null, timeMode: 'noon', date: new Date(), startMode: 'demo',
+  autoFlight: false, autoFlightT: 0, autoHintCooldown: 0,
   units: storedUnits === 'imperial' ? 'imperial' : 'metric',
   quality: QUALITY_PRESETS[storedQuality] ? storedQuality : 'ultra',
   dumpingBallast: false,
@@ -140,6 +146,10 @@ launch.onRelease = (reason) => {
   if (cockpit) cockpit.triggerTowPull();
   toast(reason, '', 2.8);
 };
+xcTask.onCapture = (wpName, nextInfo, finished) => {
+  sound.clunk(0.9);
+  toast(finished ? `XC Task Complete!` : `Turnpoint Captured: ${wpName}`, finished ? nextInfo : `Next: ${nextInfo}`, 3.8);
+};
 
 // ------------------------------------------------------------------ UI & Controls
 let toastT = 0;
@@ -150,9 +160,10 @@ function toast(msg, sub = '', hold = 2.4) {
 }
 
 const KEYS = [
-  [null, '↑ ↓ ← →', 'Stick (Pitch / Roll)'],
+  [null, '↑ ↓ ← →', 'Stick (↓ Nose Up · ↑ Nose Down · ← → Roll)'],
   [['KeyA', 'KeyD'], 'A  D', 'Rudder pedals'],
   [['KeyS', 'KeyW'], 'S  W', 'Airbrakes out / in'],
+  [['KeyZ'], 'Z', 'Toggle hands-free Auto-Flight'],
   [['KeyY'], 'Y / Btn 3', 'Tow release'],
   [null, 'Tab / Btn 2', 'Hold spring-trim'],
   [['KeyI', 'KeyK'], 'I  K', 'Fine trim'],
@@ -165,6 +176,8 @@ const KEYS = [
   [['KeyC'], '1 2 3 4 / C', 'Cockpit · Canopy · Chase · Fly-By'],
   [['KeyU'], 'U', 'Metric / Imperial'],
   [['KeyM'], 'M', 'Thermal markers'],
+  [['KeyX'], 'X', 'XC Triangle racing task'],
+  [['KeyL'], 'L', 'Download .IGC flight log'],
   [['KeyQ'], 'Q', 'Set QNH'],
   [['KeyR'], 'R', 'Restart launch'],
   [['KeyP'], 'P', 'Pause'],
@@ -255,6 +268,27 @@ async function submitSearch() {
 }
 $('icao').addEventListener('keydown', (e) => { if (e.key === 'Enter') submitSearch(); });
 $('searchGo').onclick = submitSearch;
+
+const WORLD_WONDERS = [
+  { name: 'Half Dome · Yosemite', where: 'California · USA', lat: 37.7459, lon: -119.5332, elev: 1200, code: 'PK' },
+  { name: 'Grand Canyon', where: 'Arizona · USA', lat: 36.1069, lon: -112.1129, elev: 1850, code: 'PK' },
+  { name: 'Mount Fuji', where: 'Honshu · Japan', lat: 35.3606, lon: 138.7274, elev: 1500, code: 'PK' },
+  { name: 'Dolomites · Cortina', where: 'Belluno · Italy', lat: 46.5405, lon: 12.1357, elev: 1224, code: 'PK' },
+  { name: 'Geirangerfjord', where: 'Møre og Romsdal · Norway', lat: 62.1008, lon: 7.2059, elev: 400, code: 'PK' },
+  { name: 'Fitz Roy · El Chaltén', where: 'Patagonia · Argentina', lat: -49.3314, lon: -72.8863, elev: 850, code: 'PK' },
+  { name: 'Table Mountain', where: 'Cape Town · South Africa', lat: -33.9628, lon: 18.4098, elev: 350, code: 'PK' },
+  { name: 'Big Sur Coast', where: 'California · USA', lat: 36.2704, lon: -121.8081, elev: 320, code: 'PK' },
+  { name: 'Matterhorn · Zermatt', where: 'Valais · Switzerland', lat: 45.9766, lon: 7.6586, elev: 1620, code: 'PK' },
+  { name: 'Milford Sound', where: 'Fiordland · New Zealand', lat: -44.6716, lon: 167.9256, elev: 200, code: 'PK' },
+  { name: 'Machu Picchu', where: 'Andes · Peru', lat: -13.1631, lon: -72.5450, elev: 2430, code: 'PK' },
+  { name: 'Pokhara · Annapurna', where: 'Himalayas · Nepal', lat: 28.2096, lon: 83.9856, elev: 827, code: 'PK' },
+];
+$('randomSpot').onclick = async () => {
+  const pick = WORLD_WONDERS[Math.floor(Math.random() * WORLD_WONDERS.length)];
+  $('airportList').hidden = true;
+  await setAirport(pick);
+  toast(`Teleported to ${pick.name}`, pick.where, 2.8);
+};
 
 // Glider Fault Injection
 $('faults').innerHTML = Object.entries(GLIDER_FAULTS).map(([k, f]) => `<button type="button" data-f="${k}">${f.name}</button>`).join('') + '<button type="button" data-f="fix">Clear all faults</button>';
@@ -406,8 +440,44 @@ for (const seg of document.querySelectorAll('.seg')) {
 // Flight bar & Hardware Drawer controls
 $('fly').onclick = () => startFlight();
 $('towBtn').onclick = () => releaseTow();
+$('autoBtn').onclick = () => setAutoFlight(!S.autoFlight);
+$('xcBtn').onclick = () => toggleXcTask();
 $('viewBtn').onclick = () => cycleView();
 $('varioBtn').onclick = () => toggleVarioAudio();
+
+let liveRealityOn = false;
+async function toggleLiveReality() {
+  liveRealityOn = !liveRealityOn;
+  const btn = $('liveRealBtn');
+  if (btn) btn.classList.toggle('live-on', liveRealityOn);
+  if (liveRealityOn) {
+    S.timeMode = 'now';
+    for (const o of $('timeSeg').children) o.classList.toggle('on', o.dataset.v === 'now');
+    for (const o of $('wxSeg').children) o.classList.toggle('on', o.dataset.v === 'live');
+    applyTime();
+    await setWeather('live');
+    // Match thermal strength to real local sun elevation & convective index
+    const sun = S.airport ? sunPosition(S.date, S.airport.lat, S.airport.lon) : { alt: 0.4 };
+    const conv = S.weather ? (S.weather.convective || 0.5) : 0.5;
+    const thMode = sun.alt <= 0.05 ? 'off' : conv > 1.1 ? 'booming' : conv > 0.55 ? 'classic' : 'weak';
+    thermals.mode = thMode;
+    for (const o of $('thermSeg').children) o.classList.toggle('on', o.dataset.v === thMode);
+    updateMetarLine();
+    place();
+    toast('Live Reality Active', 'Real-time weather, winds aloft, thermals & local sun at this location', 3.2);
+  } else {
+    S.timeMode = 'noon';
+    for (const o of $('timeSeg').children) o.classList.toggle('on', o.dataset.v === 'noon');
+    for (const o of $('wxSeg').children) o.classList.toggle('on', o.dataset.v === 'fair');
+    thermals.mode = 'classic';
+    for (const o of $('thermSeg').children) o.classList.toggle('on', o.dataset.v === 'classic');
+    applyTime();
+    await setWeather('fair');
+    place();
+    toast('Standard Soaring Preset', 'Midday · Fair Cu · Classic Thermals', 2.0);
+  }
+}
+if ($('liveRealBtn')) $('liveRealBtn').onclick = toggleLiveReality;
 
 $('invRoll').checked = input.cfg.invertRoll;
 $('invPitch').checked = input.cfg.invertPitch;
@@ -452,10 +522,128 @@ setUnits(S.units);
 $('unitsBtn').onclick = () => setUnits(S.units === 'metric' ? 'imperial' : 'metric');
 $('helperBtn').onclick = () => toggleThermalHelpers();
 
+function syncAutoBtn() {
+  const btn = $('autoBtn');
+  if (!btn) return;
+  btn.textContent = S.autoFlight ? 'Auto-Flight: On' : 'Auto-Flight: Off';
+  btn.classList.toggle('pill-accent', S.autoFlight);
+}
+
+function setAutoFlight(on, announce = true) {
+  if (!fm || !ap) return;
+  if (on) {
+    if (fm.out.onGround || launch.attached) {
+      if (announce) toast('Auto-Flight is for airborne soaring', 'Switch launch to Auto Flight or release tow aloft', 2.4);
+      S.autoFlight = false;
+      syncAutoBtn();
+      return;
+    }
+    const vBest = ((S.def.polar && S.def.polar.vBestKmh) ? S.def.polar.vBestKmh : 95) / 3.6;
+    S.autoFlight = true;
+    S.autoFlightT = 0;
+    ap.engage('ias');
+    ap.lateral = 'hdg';
+    ap.ias = vBest;
+    ap.heading = fm.out.heading;
+    fm.ctl.throttle = 0;
+    fm.ctl.spoiler = 0;
+    syncAutoBtn();
+    if (announce) toast('Auto-Flight Engaged', 'Hands-free scenic soaring · Press 1-4 to switch views or Z to take control', 3.0);
+  } else {
+    S.autoFlight = false;
+    ap.on = false;
+    syncAutoBtn();
+    if (announce) toast('Manual Control', '↓ Nose Up · ↑ Nose Down · ← → Roll', 2.0);
+  }
+}
+
+function maxTerrainAlong(e0, n0, hdg, dists) {
+  if (!S.terrain) return -1e9;
+  const se = Math.sin(hdg), cn = Math.cos(hdg);
+  let hi = -1e9;
+  for (let i = 0; i < dists.length; i++) {
+    const h = S.terrain.heightAt(e0 + se * dists[i], n0 + cn * dists[i]);
+    if (h > hi) hi = h;
+  }
+  return hi;
+}
+
+function updateAutoFlight(dt) {
+  if (!S.autoFlight || !ap || !fm) return;
+  if (fm.out.onGround || fm.crashed || launch.attached) {
+    setAutoFlight(false, false);
+    return;
+  }
+  S.autoFlightT += dt;
+  const o = fm.out;
+  const vBest = ((S.def.polar && S.def.polar.vBestKmh) ? S.def.polar.vBestKmh : 95) / 3.6;
+  const cycle = S.autoFlightT % 84;
+  let turnRate = 0;
+  let targetIas = vBest;
+  if (cycle < 16) {
+    turnRate = 0;
+  } else if (cycle < 40) {
+    turnRate = 0.13; // graceful right panoramic turn (~180 deg)
+  } else if (cycle < 54) {
+    turnRate = 0;
+  } else {
+    turnRate = -0.14; // graceful left thermalling turn
+    targetIas = vBest * 0.94;
+  }
+
+  // Look-ahead terrain avoidance so Auto-Flight steers smoothly around mountain walls
+  const pe = fm.pos[1], pn = fm.pos[0], hdg = o.heading;
+  const clearFwd = o.alt - maxTerrainAlong(pe, pn, hdg, [400, 950, 1700, 2600]);
+  const clearLeft = o.alt - maxTerrainAlong(pe, pn, hdg - 0.75, [600, 1400, 2300]);
+  const clearRight = o.alt - maxTerrainAlong(pe, pn, hdg + 0.75, [600, 1400, 2300]);
+
+  if (clearFwd < 420) {
+    if (!S.autoAvoidDir) S.autoAvoidDir = clearLeft >= clearRight ? -1 : 1;
+    turnRate = S.autoAvoidDir * 0.24;
+  } else {
+    S.autoAvoidDir = 0;
+    if (turnRate > 0 && clearRight < 380) turnRate = clearLeft > 420 ? -0.14 : 0;
+    else if (turnRate < 0 && clearLeft < 380) turnRate = clearRight > 420 ? 0.14 : 0;
+  }
+
+  ap.heading = (ap.heading + turnRate * dt + Math.PI * 2) % (Math.PI * 2);
+  ap.ias = targetIas;
+  fm.ctl.throttle = 0;
+  fm.ctl.spoiler = 0;
+
+  if (S.autoHintCooldown > 0) S.autoHintCooldown -= dt;
+  if (input.manual && S.autoHintCooldown <= 0) {
+    S.autoHintCooldown = 4.0;
+    toast('Auto-Flight is steering', 'Press Z or click Auto-Flight: On to take manual control', 2.4);
+  }
+
+  // Keep long showcase flights safely aloft above the valley floor
+  if (S.startMode === 'demo' && (o.agl < 320 || (clearFwd < 180 && clearLeft < 180 && clearRight < 180)) && S.autoFlightT > 6) {
+    place();
+    toast('Auto-Flight Recycled Aloft', 'Fresh altitude over the valley', 2.4);
+  }
+}
+
+function toggleXcTask() {
+  const on = xcTask.toggle();
+  const btn = $('xcBtn');
+  if (btn) {
+    btn.textContent = on ? 'XC Task: Active' : 'XC Task: Off';
+    btn.classList.toggle('pill-accent', on);
+  }
+  if (on && xcTask.waypoints.length) {
+    toast('30 km FAI Triangle Task Active', `Head toward ${xcTask.waypoints[xcTask.activeIdx].name} (green 3D cylinder)`, 3.2);
+  } else {
+    toast('XC Racing Task Hidden', '', 1.4);
+  }
+}
+
 function toggleVarioAudio() {
-  const on = sound.toggleVario();
-  $('varioBtn').textContent = `Vario Audio: ${on ? 'On' : 'Off'}`;
-  toast(`Audio Variometer ${on ? 'On' : 'Muted'}`, '', 1.4);
+  const mode = sound.toggleVario();
+  const labels = { vario: 'Climb', stf: 'Speed-to-Fly', off: 'Off' };
+  $('varioBtn').textContent = `Vario Audio: ${labels[mode] || 'Climb'}`;
+  const sub = mode === 'stf' ? 'Auto-switches between Climb Vario & MacCready Speed-to-Fly tones' : '';
+  toast(`Audio Variometer: ${labels[mode] || mode}`, sub, 2.0);
 }
 function toggleThermalHelpers() {
   thermalVis.showHelpers = !thermalVis.showHelpers;
@@ -651,10 +839,16 @@ function place() {
   const w0 = S.weather.wind[0];
   const dep = pickRunway(S.runways, w0.dir, w0.spd);
   S.dep = dep;
+  skyLife.setRunway(dep, S.terrain);
+  xcTask.generate(dep, S.airport ? S.airport.name : 'Home');
+  igc.reset({ glider: S.def ? S.def.name : 'ASK 21', site: S.airport ? S.airport.id : 'LSGS' });
   nav.setAirport(S.airport, S.runways, S.geo, dep.id);
   coupler.release();
   const ux = Math.sin(dep.heading), uy = Math.cos(dep.heading);
   ap.on = false;
+  S.autoFlight = false;
+  S.autoFlightT = 0;
+  syncAutoBtn();
   input.bias = 0;
   const def = S.def;
   fm.fuel = 0;
@@ -702,14 +896,20 @@ function place() {
     trimTo(vApp, -vApp * Math.tan(3.6 * D2R));
     fm.ctl.throttle = 0.35; fm.ctl.spoiler = 0.35;
   } else {
-    // Soaring Aloft: 850 m AGL into wind, retracted gear on XC gliders
+    // Soaring Aloft / Auto-Flight Demo: high AGL clear of surrounding Alpine ridges, retracted gear on XC gliders
     const d = 2200;
-    const gh = S.terrain.heightAt(dep.e - ux * d, dep.n - uy * d);
-    const alt = Math.max(dep.elev + 950, gh + 820);
-    fm.reset({ n: dep.n - uy * d, e: dep.e - ux * d, alt, heading: dep.heading, speed: vBest / Math.sqrt(air.atmosphere(alt).rho / 1.225), pitch: 0.02, throttle: 0 });
+    const se = dep.e - ux * d, sn = dep.n - uy * d;
+    const gh = Math.max(
+      S.terrain.heightAt(se, sn),
+      maxTerrainAlong(se, sn, dep.heading, [800, 1800, 3000]),
+    );
+    const aglTarget = S.startMode === 'demo' ? 1450 : 950;
+    const alt = Math.max(dep.elev + aglTarget, gh + (S.startMode === 'demo' ? 1050 : 820));
+    fm.reset({ n: sn, e: se, alt, heading: dep.heading, speed: vBest / Math.sqrt(air.atmosphere(alt).rho / 1.225), pitch: 0.02, throttle: 0 });
     if (def.gear && def.gear.retractable) { fm.ctl.gear = 0; fm.gearPos = 0; }
     trimTo(vBest, 0);
     fm.ctl.throttle = 0; fm.ctl.spoiler = 0;
+    if (S.startMode === 'demo' && S.mode === 'fly') setAutoFlight(true, false);
   }
 
   systems.reset();
@@ -739,7 +939,9 @@ async function startFlight() {
     $('keys').hidden = false;
     setTimeout(() => { $('keys').hidden = true; }, 7500);
   }
-  if (S.startMode === 'aerotow') {
+  if (S.startMode === 'demo') {
+    toast('Auto-Flight Scenic Soaring', 'Hands-free flight · Press 1–4 to switch cameras (Cockpit, Canopy, Chase, Fly-By) or Z for manual', 4.8);
+  } else if (S.startMode === 'aerotow') {
     toast(`Aerotow · Runway ${S.dep.id}`, 'Follow the Robin DR400 · Press Y or Tow Release knob at altitude', 4.5);
   } else if (S.startMode === 'winch') {
     toast(`Winch Launch · Runway ${S.dep.id}`, 'Rotate smoothly at 90 km/h into a 45° wire climb', 4.5);
@@ -821,11 +1023,16 @@ function handleKeys() {
       case 'KeyB': toggleBallastOrAux(); break;
       case 'KeyA': toggleVarioAudio(); break;
       case 'KeyM': toggleThermalHelpers(); break;
+      case 'KeyX': toggleXcTask(); break;
+      case 'KeyL':
+        if (igc.download()) toast('IGC Flight Log Downloaded', `${igc.records.length} GPS fixes saved (.igc)`, 2.4);
+        else toast('Fly a few seconds first', 'IGC recorder logs 1 Hz fixes while flying', 2.0);
+        break;
       case 'KeyU': setUnits(S.units === 'metric' ? 'imperial' : 'metric'); toast(`Units: ${S.units === 'metric' ? 'Metric (km/h · m)' : 'Imperial (kt · ft)'}`, '', 1.4); break;
       case 'Minus': glide.mc = Math.max(0, Math.round((glide.mc - 0.5) * 10) / 10); toast(`MacCready ${glide.mc.toFixed(1)} m/s`, '', 1.4); break;
       case 'Equal': glide.mc = Math.min(5, Math.round((glide.mc + 0.5) * 10) / 10); toast(`MacCready ${glide.mc.toFixed(1)} m/s`, '', 1.4); break;
       case 'KeyQ': fm.kollsman = S.weather.qnh * 100; toast('Altimeter set to QNH', `${Math.round(S.weather.qnh)} hPa`, 1.6); break;
-      case 'KeyZ': if (ap.on) { ap.on = false; toast('Wing-leveller off', '', 1.2); } else { ap.engage('ias'); toast('Speed hold engaged', `${Math.round(ap.ias * 3.6)} km/h`, 1.6); } break;
+      case 'KeyZ': setAutoFlight(!S.autoFlight); break;
       case 'KeyT': S.elapsed += 3600; toast(new Date(S.date.getTime() + S.elapsed * 1000).toUTCString().slice(17, 22) + ' UTC', '', 1.2); break;
       case 'KeyH': S.hud = !S.hud; $('hud').hidden = !S.hud; break;
       case 'KeyR': place(); toast('Flight restarted', '', 1.4); break;
@@ -844,6 +1051,7 @@ const euler = new THREE.Euler(0, 0, 0, 'YXZ');
 const lookQ = new THREE.Quaternion();
 const headLag = new THREE.Vector3();
 const tmp = new THREE.Vector3();
+const drawSize = new THREE.Vector2();
 
 function aircraftAttitude() {
   const o = fm.out;
@@ -863,7 +1071,9 @@ function updateCamera(dt) {
     headLag.x += (gx - headLag.x) * Math.min(1, dt * 8);
     headLag.y += (gz - headLag.y) * Math.min(1, dt * 8);
     const buzz = o.stallWarn * 0.0018;
-    tmp.copy(aircraft.eye).add(headLag).add(new THREE.Vector3((Math.random() - 0.5) * buzz, (Math.random() - 0.5) * buzz, 0));
+    tmp.copy(aircraft.eye).add(headLag);
+    tmp.x += (Math.random() - 0.5) * buzz;
+    tmp.y += (Math.random() - 0.5) * buzz;
     tmp.x += Math.sin(input.look.yaw) * -0.07; tmp.z += (1 - Math.cos(input.look.yaw)) * 0.05;
     nearCam.position.copy(tmp).applyQuaternion(acQuat);
     // In Canopy-Only mode (for physical iPad bezel), look straight ahead (-0.04 rad); in 3D Cockpit tilt slightly (-0.15 rad) to include the mushroom gauges
@@ -903,8 +1113,8 @@ function updateCamera(dt) {
       const target = o.gs > 5 ? o.track : o.heading;
       let d = target - S.chaseHdg; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
       S.chaseHdg += d * Math.min(1, dt * 2.2);
-      az = S.chaseHdg + Math.PI - input.look.yaw;
-      el = 0.20 - input.look.pitch * 0.8;
+      az = S.chaseHdg + Math.PI + input.look.yaw;
+      el = 0.20 + input.look.pitch * 0.8;
       radius = 19 + input.zoom * 10;
     }
     el = THREE.MathUtils.clamp(el, -0.35, 1.4);
@@ -920,9 +1130,15 @@ function updateCamera(dt) {
   cam.e = fm.pos[1] + nearCam.position.x;
   cam.u = -fm.pos[2] + nearCam.position.y;
   cam.n = fm.pos[0] - nearCam.position.z;
+  const groundAtCam = S.terrain ? S.terrain.heightAt(cam.e, cam.n) : -1e9;
+  if (cam.u < groundAtCam + 0.65) {
+    const lift = groundAtCam + 0.65 - cam.u;
+    cam.u += lift;
+    nearCam.position.y += lift;
+  }
   const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
   for (const c of [nearCam, worldCam]) { c.fov = fov; c.aspect = aspect; }
-  const agl = S.terrain ? cam.u - S.terrain.heightAt(cam.e, cam.n) : 100;
+  const agl = S.terrain ? cam.u - groundAtCam : 100;
   worldCam.near = THREE.MathUtils.clamp(agl * 0.25, 0.7, 250);
   worldCam.quaternion.copy(nearCam.quaternion);
   worldCam.position.set(0, 0, 0);
@@ -931,11 +1147,10 @@ function updateCamera(dt) {
 }
 
 function computeQualityScale(q, w, h) {
-  const dpr = window.devicePixelRatio || 1;
-  if (isSoftwareGl) return Math.min(dpr, 1.25);
-  const want = Math.max(dpr, q.targetWidth / Math.max(w, 1280));
+  const dpr = Math.min(window.devicePixelRatio || 1, q.maxScale);
+  if (isSoftwareGl) return Math.min(dpr, 1.0);
   const cap = Math.min(q.maxWidth / Math.max(w, 1), q.maxHeight / Math.max(h, 1), q.maxScale);
-  return Math.max(1.0, Math.min(want, cap));
+  return Math.max(1.0, Math.min(dpr, cap));
 }
 
 function applyGraphicsQuality(id, announce = false) {
@@ -970,7 +1185,8 @@ function resize() {
   pipeline.setSize(v.x, v.y);
   googleTiles.onResize();
   if ($('gpuInfoText')) {
-    $('gpuInfoText').textContent = `${v.x}×${v.y} · ${pipeline.msaaSamples}x MSAA · LOD ${q.tiles.errorTarget}px`;
+    const shortGpu = gpuRendererName.replace(/^ANGLE \([^,]+,\s*/, '').replace(/\).*/, '').slice(0, 32);
+    $('gpuInfoText').textContent = `${v.x}×${v.y} · ${pipeline.msaaSamples}x MSAA · ${shortGpu}`;
   }
 }
 window.addEventListener('resize', resize);
@@ -991,6 +1207,13 @@ function updateHud(dt) {
   $('hHdg').textContent = String(Math.round((ind.compass ?? o.heading) / D2R + 360) % 360).padStart(3, '0');
 
   const bits = [];
+  if (S.autoFlight) bits.push('<em>Auto-Flight</em>');
+  const xcHud = xcTask.getHudSummary(fm);
+  if (xcHud) bits.push(`<em>${xcHud.label}</em>`);
+  if (skyLife.flarmAlert) {
+    const fl = skyLife.flarmAlert;
+    bits.push(`<i>FLARM ${fl.id} ${fl.dist}m ${fl.dAlt >= 0 ? '+' : ''}${fl.dAlt}m</i>`);
+  }
   if (launch.attached) bits.push(`<i>${launch.status}</i>`);
   const aglVal = Math.round(Math.max(0, o.agl) * (metric ? 1 : 1 / FT));
   bits.push(`AGL ${aglVal}${metric ? 'm' : 'ft'}`);
@@ -1005,6 +1228,8 @@ function updateHud(dt) {
   if (S.def.gear && S.def.gear.retractable) bits.push(fm.gearPos > 0.5 ? 'Gear Dn' : 'Gear Up');
   if (fm.ballast > 1) bits.push(`Ballast ${Math.round(fm.ballast)}kg${S.dumpingBallast ? ' [DUMP]' : ''}`);
   if (o.stallWarn > 0.3) bits.push('<i>Stall Buffet</i>');
+  const fps = Math.round(1000 / Math.max(1, frameAvg));
+  bits.push(`${fps} FPS`);
   $('hState').innerHTML = bits.join(' · ');
 }
 
@@ -1080,6 +1305,22 @@ const RECORD = new URLSearchParams(location.search).has('record');
 if (RECORD) document.body.classList.add('record');
 function tick(now) { requestAnimationFrame(tick); if (!RECORD) frame(now); }
 
+function isOnRunway(e, n) {
+  for (let i = 0; i < S.runways.length; i++) {
+    const r = S.runways[i];
+    const dx = r.e1 - r.e0, dy = r.n1 - r.n0, L = Math.hypot(dx, dy) || 1;
+    const ux = dx / L, uy = dy / L;
+    const px = e - r.e0, py = n - r.n0;
+    const along = px * ux + py * uy;
+    const cross = Math.abs(-px * uy + py * ux);
+    if (along >= -40 && along <= L + 40 && cross <= Math.max(24, (r.width || 30) * 0.7)) return true;
+  }
+  return false;
+}
+
+const camForward = new THREE.Vector3();
+let cloudFogSmooth = 0;
+
 function frame(now) {
   const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
   last = now;
@@ -1107,6 +1348,13 @@ function frame(now) {
     }
     air.update(dt, fm, S.elapsed);
     input.apply(dt, fm, ap.on);
+    // Off-airport soft-field / tall-grass rolling resistance during field outlandings
+    const offField = o.onGround && !launch.attached && !isOnRunway(fm.pos[1], fm.pos[0]);
+    if (offField && o.gs > 0.5) {
+      fm.ctl.brakeL = Math.max(fm.ctl.brakeL, 0.28);
+      fm.ctl.brakeR = Math.max(fm.ctl.brakeR, 0.28);
+    }
+    updateAutoFlight(dt);
     nav.update(fm);
     coupler.update();
 
@@ -1134,7 +1382,9 @@ function frame(now) {
       sound.touch(Math.min(1, 0.22 + vsMs / 2.4));
       if (o.touchdownAir > 4 && !fm.crashed) {
         const desc = S.units === 'metric' ? `${vsMs.toFixed(1)} m/s sink` : `${Math.round(vsMs / FT * 60)} fpm`;
-        toast(vsMs < 0.6 ? 'Feather Touchdown' : vsMs < 1.5 ? 'Touchdown' : 'Firm Landing', desc, 2.4);
+        const onRwy = isOnRunway(fm.pos[1], fm.pos[0]);
+        const label = !onRwy ? 'Outlanded in Field' : vsMs < 0.6 ? 'Feather Touchdown' : vsMs < 1.5 ? 'Touchdown' : 'Firm Landing';
+        toast(label, onRwy ? desc : `${desc} · Soft grass rollout`, 2.6);
       }
     }
   }
@@ -1176,6 +1426,8 @@ function frame(now) {
   const under = cam.u < low.base ? 1 : 0;
   const overcast = under * THREE.MathUtils.smoothstep(low.cover, 0.6, 1.0);
   const atm = updateAtmosphere({ sun, visibility: S.weather.vis, camAlt: Math.max(cam.u, 0), overcast });
+  thermals.setSun(atm.lightDir);
+  if (flying) igc.tick(dt, S.geo, fm, date);
   const shade = 1 - 0.78 * Math.pow(low.cover, 1.5) * under;
   sunLight.color.copy(atm.sunLight); sunLight.intensity = Math.PI * shade * 1.05;
   sunLight.position.copy(atm.lightDir).multiplyScalar(30);
@@ -1191,6 +1443,8 @@ function frame(now) {
   const wc = air.meanWind((low.base + low.top) / 2);
   clouds.update(S.paused ? 0 : dt, wc.e, wc.n, worldCam, cam.e, cam.n);
   thermalVis.update(cam, activeThermals, S.elapsed, shade, atm.night);
+  skyLife.update(S.paused ? 0 : dt, cam, fm, activeThermals, air, S.terrain, S.geo);
+  xcTask.update(S.paused ? 0 : dt, cam, fm, glide.te, S.terrain);
 
   // Precipitation & canopy water droplets
   const w = air.out;
@@ -1206,9 +1460,9 @@ function frame(now) {
 
   // Aircraft, 3D sailplane cockpit & final-glide computer
   aircraft.update(o, c, flying ? dt : 0, now / 1000, atm.night, illum, fm.gearPos);
-  cockpit.group.visible = inside || S.view === 'orbit';
+  cockpit.group.visible = inside;
   cockpit.setCanopyOnly(S.view === 'canopy');
-  aircraft.glass.material.opacity = inside ? 0.05 : 0.28;
+  aircraft.glass.material.opacity = inside ? 0.05 : 0.26;
 
   const dep = S.dep;
   const de = dep.runway.e0 * 0.5 + dep.runway.e1 * 0.5 - fm.pos[1];
@@ -1226,14 +1480,15 @@ function frame(now) {
     dist: homeDistM / 1852, distKm: homeDistM / 1000, arrivalM,
     gs: o.gs / KT, gsMs: o.gs,
     te: glide.te, netto: glide.netto, varioAvg: glide.avg, stf: glide.stf, mc: glide.mc, ld: glide.ldInst,
-    trail: glide.trail, thermals: activeThermals,
+    trail: glide.trail, thermals: activeThermals, traffic: skyLife.traffic,
+    xcTask, thermalBins: xcTask.thermalBins, circling: xcTask.circling,
     windSpd: windNow.spd, windFrom: windNow.dir,
     cfgLabel, units: S.units, turb: Math.min(1, air.sigma / 2.5),
     trimHeld: input.trimHeld, towPull: false,
     ind: systems.ind,
   }, atm.night, exposure);
 
-  S.lights.update(cam, 0.5 + 5 * atm.night + (S.weather.vis < 8000 ? 1.5 : 0), renderer.getDrawingBufferSize(new THREE.Vector2()).y / Math.tan(worldCam.fov * D2R / 2) * 0.6);
+  S.lights.update(cam, 0.5 + 5 * atm.night + (S.weather.vis < 8000 ? 1.5 : 0), renderer.getDrawingBufferSize(drawSize).y / Math.tan(worldCam.fov * D2R / 2) * 0.6);
 
   // Planform shadow on terrain
   const L = atm.lightDir;
@@ -1276,6 +1531,11 @@ function frame(now) {
       scrape: Math.min(1, o.scrape / 10),
       spoiler: c.spoiler || 0,
       te: glide.te,
+      stfErr: o.ias - glide.stf,
+      circling: xcTask.circling ? 1 : 0,
+      slip: Math.abs(o.beta || 0),
+      gStress: Math.max(0, Math.abs((o.gLoad ?? 1) - 1) - 0.65),
+      flarm: skyLife.flarmAlert ? skyLife.flarmAlert.level : 0,
     });
   }
 
@@ -1283,8 +1543,16 @@ function frame(now) {
   hw.tick(now, { fm, systems, glide, launch, activeFlight: flying, units: S.units });
   updateHardwareDrawer(dt);
 
+  // Cloud-entry whiteout (IMC) + curved canopy sun glare
+  const inCloudLwc = clouds.liquidAt(cam.e, cam.n, cam.u);
+  const targetFog = THREE.MathUtils.clamp(inCloudLwc * 2.4, 0, 0.92);
+  cloudFogSmooth += (targetFog - cloudFogSmooth) * Math.min(1, dt * 4.5);
+  camForward.set(0, 0, -1).applyQuaternion(worldCam.quaternion);
+  const sunDot = Math.max(0, camForward.dot(atm.lightDir));
+  const sunGlare = inside ? Math.pow(sunDot, 5.0) * Math.max(0, atm.lightDir.y * 2.2) * shade * (1 - cloudFogSmooth) : 0;
+
   S.fade += ((S.settled || now - S.placedAt > 2500 ? 1 : 0.72) - S.fade) * Math.min(1, dt * 3.0);
-  pipeline.render(world, worldCam, near, nearCam, exposure, S.fade, fm.crashed ? 0.7 : 0);
+  pipeline.render(world, worldCam, near, nearCam, exposure, S.fade, fm.crashed ? 0.7 : 0, cloudFogSmooth, sunGlare);
   if (S.mode === 'fly') updateHud(dt);
 
   const pend = googleTiles.enabled ? googleTiles.pendingCount : S.terrain.pending;
@@ -1308,7 +1576,8 @@ function frame(now) {
 resize();
 loadRunwayData();
 loadNavaids().then((raw) => nav.setData(raw)).catch(() => {});
-setAircraft(DEFAULT_AIRCRAFT);
+const urlPlane = new URLSearchParams(location.search).get('plane');
+setAircraft(urlPlane && AIRCRAFT[urlPlane] ? urlPlane : DEFAULT_AIRCRAFT);
 setAirport('LSGS');
 requestAnimationFrame(tick);
 
@@ -1327,6 +1596,6 @@ function bench(n = 20) {
 }
 window.sim = {
   advance, bench, applyTime, RECORD, toast, aircraft, cockpit, sound, fm, ap, systems, coupler, nav,
-  thermals, thermalVis, launch, glide, hw, googleTiles, activateWorldLayer,
+  thermals, thermalVis, skyLife, igc, launch, glide, hw, googleTiles, activateWorldLayer,
   setAircraft, AIRCRAFT, S, air, cam, input, clouds, pipeline, renderer, place, startFlight, setAirport, setWeather,
 };

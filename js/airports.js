@@ -119,25 +119,47 @@ function buildAirportRecord(ident, known, runways) {
   };
 }
 
-// Search world locations (cities, peaks, valleys) for live autocomplete or Enter.
+// Search world locations (cities, peaks, valleys, landmarks, parks) for live autocomplete or Enter.
 export async function searchWorldPlaces(query) {
   const q = query.trim();
   if (q.length < 2) return [];
+  let results = [];
   try {
     const res = await fetch(`${GEOCODE_URL}?name=${encodeURIComponent(q)}&count=6&language=en&format=json`);
-    if (!res.ok) return [];
-    const j = await res.json();
-    return (j.results || []).map((r) => ({
-      name: r.name,
-      where: [r.admin1, r.country].filter(Boolean).join(' · '),
-      lat: r.latitude,
-      lon: r.longitude,
-      elev: r.elevation != null ? r.elevation : 300,
-      code: r.feature_code || '',
-    }));
-  } catch (err) {
-    return [];
+    if (res.ok) {
+      const j = await res.json();
+      results = (j.results || []).map((r) => ({
+        name: r.name,
+        where: [r.admin1, r.country].filter(Boolean).join(' · '),
+        lat: r.latitude,
+        lon: r.longitude,
+        elev: r.elevation != null ? r.elevation : 300,
+        code: r.feature_code || '',
+      }));
+    }
+  } catch (err) {}
+
+  // Fallback to OpenStreetMap Nominatim for landmarks, canyons, beaches, parks, or street addresses
+  if (results.length < 2) {
+    try {
+      const nom = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&limit=5&addressdetails=1`, {
+        headers: { Accept: 'application/json' },
+      });
+      if (nom.ok) {
+        const list = await nom.json();
+        for (const r of list || []) {
+          const lat = Number(r.lat), lon = Number(r.lon);
+          if (!Number.isFinite(lat + lon)) continue;
+          const parts = (r.display_name || '').split(',').map((s) => s.trim());
+          const name = parts[0] || q;
+          const where = parts.slice(1, 3).join(' · ') || 'World Location';
+          const isPeak = /peak|mountain|volcano|ridge|cliff|glacier/i.test(String(r.type || '') + ' ' + String(r.class || ''));
+          results.push({ name, where, lat, lon, elev: 450, code: isPeak ? 'PK' : 'LOC' });
+        }
+      }
+    } catch (err) {}
   }
+  return results.slice(0, 6);
 }
 
 // Resolve an ICAO code, "lat, lon" pair, or any place name on Earth.

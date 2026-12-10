@@ -18,7 +18,7 @@ class FlightSound extends AudioWorkletProcessor {
     this.p = {
       rpm: 0, load: 0, firing: 0, speed: 0, interior: 1, roll: 0, stall: 0, flap: 0,
       rain: 0, starter: 0, doppler: 1, turb: 0, distance: 1, scrape: 0,
-      spoiler: 0, te: 0, varioOn: 1,
+      spoiler: 0, te: 0, varioOn: 1, stfMode: 0, stfErr: 0, circling: 0, slip: 0, gStress: 0, flarm: 0,
     };
     this.s = { ...this.p };
     this.port.onmessage = (e) => {
@@ -36,6 +36,7 @@ class FlightSound extends AudioWorkletProcessor {
     this.chirp = 0; this.thump = 0; this.latch = 0; this.rainLp = 0; this.slow = 0; this.bump = 0;
     this.hornEnv = 0; this.flapEnv = 0;
     this.varioPh = 0; this.varioCadence = 0; this.varioEnv = 0;
+    this.flarmPh = 0; this.flarmCad = 0; this.creakEnv = 0;
   }
   process(_, outputs) {
     const out = outputs[0], L = out[0], R = out[1] || out[0];
@@ -47,8 +48,9 @@ class FlightSound extends AudioWorkletProcessor {
     const fz = (hz) => 2 * Math.sin(Math.PI * Math.min(hz, sr * 0.22) / sr);
     const f1 = fz(92 * s.doppler), f2 = fz(215 * s.doppler), f3 = fz(470 * s.doppler), fm = fz(1400);
     const V = s.speed;
-    const fw = fz(240 + 13.5 * V), fbrk = fz(185 + 6 * V), frum = fz(105), fg = fz(70), fc = fz(1150), flat = fz(1850);
-    const windGain = Math.min(1.35, (V / 58) * (V / 58)) * (0.22 + 0.16 * (1 - s.interior));
+    const slipBoost = 1 + Math.min(0.65, s.slip * 2.8);
+    const fw = fz((240 + 13.5 * V) * (1 + Math.min(0.35, s.slip * 1.4))), fbrk = fz(185 + 6 * V), frum = fz(105), fg = fz(70), fc = fz(1150), flat = fz(1850);
+    const windGain = Math.min(1.35, (V / 58) * (V / 58)) * (0.22 + 0.16 * (1 - s.interior)) * slipBoost;
     const spoilerGain = s.spoiler * Math.min(1.4, (V / 34) * (V / 34)) * 0.26;
     const cut = 1 - Math.exp(-TWO_PI * (1650 + 6500 * (1 - s.interior)) / sr);
     const rpmN = Math.min(1.2, s.rpm / 2700);
@@ -58,11 +60,24 @@ class FlightSound extends AudioWorkletProcessor {
     const fire = s.firing > 0.5 ? 0.35 + 0.65 * s.load : 0.10;
     const dist = s.distance;
 
-    // Electronic Total-Energy variometer parameters
+    // Electronic Total-Energy variometer OR MacCready Speed-to-Fly (STF) audio
     const climb = s.te;
     const vActive = s.varioOn > 0.5 && s.interior > 0.5;
+    const useStf = vActive && s.stfMode > 0.5 && s.circling < 0.5 && climb < 0.8;
     let vFreq = 600, vRate = 0, vWant = 0;
-    if (vActive && climb > 0.16) {
+    if (useStf) {
+      if (s.stfErr > 2.2) {
+        // Flying faster than MacCready speed -> slow down (high crisp pulse)
+        const e = Math.min(s.stfErr - 2.2, 12);
+        vFreq = 720 + 38 * e;
+        vRate = 2.0 + 0.35 * e;
+      } else if (s.stfErr < -2.2) {
+        // Flying slower than MacCready speed -> push forward / speed up (low steady tone)
+        const e = Math.min(-s.stfErr - 2.2, 12);
+        vFreq = Math.max(210, 355 - 12 * e);
+        vWant = 1;
+      }
+    } else if (vActive && climb > 0.16) {
       const c = Math.min(climb, 6.5);
       vFreq = 560 + 132 * c;
       vRate = 1.7 + 0.92 * c;   // pulses per second
@@ -138,15 +153,28 @@ class FlightSound extends AudioWorkletProcessor {
         this.varioPh = (this.varioPh + vFreq / sr) % 1;
         varioSig = (Math.sin(this.varioPh * TWO_PI) * 0.82 + Math.sin(this.varioPh * TWO_PI * 2) * 0.18) * 0.055 * this.varioEnv;
       }
+      // ---- FLARM traffic proximity chirp (urgent double-beep when level >= 1)
+      let flarmSig = 0;
+      if (s.flarm > 0.5 && s.interior > 0.5) {
+        const rate = s.flarm > 1.5 ? 5.5 : 2.2;
+        this.flarmCad = (this.flarmCad + rate / sr) % 1;
+        if (this.flarmCad < 0.22) {
+          this.flarmPh = (this.flarmPh + (s.flarm > 1.5 ? 1680 : 1280) / sr) % 1;
+          flarmSig = Math.sin(this.flarmPh * TWO_PI) * 0.055;
+        }
+      }
+      // ---- subtle fiberglass spar creak under high G-load (> 1.7G)
+      this.creakEnv += ((s.gStress > 0.15 ? s.gStress : 0) - this.creakEnv) * 0.002;
+      const creak = this.creakEnv > 0.01 ? Math.sin((this.varioPh * 0.35 + this.slow * 14) * TWO_PI) * this.rumble.low * this.creakEnv * 0.28 : 0;
       // ---- rain on canopy
       this.rainLp += (w1 - this.rainLp) * 0.35;
       const rain = (w1 - this.rainLp) * s.rain * 0.10;
       // cabin filter
-      const xl = (core + aL + low + ground) * dist, xr = (core + aR + low + ground) * dist;
+      const xl = (core + aL + low + ground + creak) * dist, xr = (core + aR + low + ground + creak) * dist;
       this.lpL += (xl - this.lpL) * cut; this.lp2L += (this.lpL - this.lp2L) * cut;
       this.lpR += (xr - this.lpR) * cut; this.lp2R += (this.lpR - this.lp2R) * cut;
-      L[i] = Math.tanh((this.lp2L + horn + flap + rain + varioSig) * 1.5) * 0.62;
-      R[i] = Math.tanh((this.lp2R + horn + flap + rain + varioSig) * 1.5) * 0.62;
+      L[i] = Math.tanh((this.lp2L + horn + flap + rain + varioSig + flarmSig) * 1.5) * 0.62;
+      R[i] = Math.tanh((this.lp2R + horn + flap + rain + varioSig + flarmSig) * 1.5) * 0.62;
     }
     return true;
   }

@@ -35,8 +35,9 @@
       </button>
       <div id="airportList" class="popover" hidden>
         <div class="search-bar">
-          <input id="icao" placeholder="Search any peak, valley, city, ICAO, or lat, lon…" spellcheck="false" autocomplete="off" aria-label="Search world location">
+          <input id="icao" placeholder="Search any peak, valley, city, landmark, ICAO, or lat, lon…" spellcheck="false" autocomplete="off" aria-label="Search world location">
           <button id="searchGo" type="button">Fly there</button>
+          <button id="randomSpot" type="button" title="Jump to a scenic location anywhere on Earth">Random</button>
         </div>
         <div id="placeResults" hidden></div>
         <div id="airportGrid"></div>
@@ -47,7 +48,8 @@
       <div class="row">
         <span class="row-label">Launch</span>
         <div class="seg" id="startSeg" data-key="start">
-          <button type="button" data-v="aerotow" class="on">Aerotow</button>
+          <button type="button" data-v="demo" class="on">Auto Flight</button>
+          <button type="button" data-v="aerotow">Aerotow</button>
           <button type="button" data-v="winch">Winch</button>
           <button type="button" data-v="air">Soaring Aloft</button>
           <button type="button" data-v="final">Final</button>
@@ -99,7 +101,9 @@
 
     <div class="launch-actions">
       <button id="fly" type="button">Launch Flight</button>
-      <button id="menuHwBtn" class="ghost-btn" type="button">Cockpit Controls &amp; iPad</button>
+      <button id="liveRealBtn" class="ghost-btn" type="button" title="Use real-time weather, winds aloft, thermals &amp; local sun at this location">● Live Reality</button>
+      <a class="ghost-btn" href="planes/" style="text-decoration:none">3D Hangar</a>
+      <button id="menuHwBtn" class="ghost-btn" type="button">Controls &amp; iPad</button>
     </div>
   </div>
 </section>
@@ -119,6 +123,8 @@
 
 <div id="flightBar" hidden>
   <button id="towBtn" class="pill-accent" type="button" hidden>Release Tow</button>
+  <button id="autoBtn" type="button" title="Toggle hands-free scenic Auto-Flight (Z)">Auto-Flight: Off</button>
+  <button id="xcBtn" type="button" title="Toggle 30 km XC FAI Triangle racing task (X)">XC Task: Off</button>
   <button id="viewBtn" type="button" title="Switch view (1: 3D Cockpit, 2: Canopy-Only for iPad, 3: Chase, 4: Fly-By)">View: 3D Cockpit</button>
   <button id="varioBtn" type="button" title="Toggle Total-Energy Audio Variometer (A)">Vario Audio: On</button>
   <button id="hwBtn" type="button" title="Calibrate Pico stick, pedals, airbrake, force-feel &amp; iPad panel">Controls &amp; iPad</button>

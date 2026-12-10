@@ -8,9 +8,9 @@ import { cloudUniforms, CLOUD_COVER_GLSL } from './clouds.js';
 import { live, imageryResult } from './config.js';
 import { RunwayPaint, RUNWAY_GLSL } from './runway-paint.js';
 
-const N = 32, VPR = N + 1;
-const ROOT_Z = 7, MAX_Z = 17, DEM_MAX_Z = 14, DEM_LAG = 1;
-const SPLIT = 2.05, MAX_ACTIVE = 36;
+const N = 36, VPR = N + 1;
+const ROOT_Z = 7, MAX_Z = 17, DEM_MAX_Z = 14, DEM_LAG = 0;
+const SPLIT = 2.25, MAX_ACTIVE = 42;
 
 const EMPTY_BMP_PROMISE = typeof createImageBitmap === 'function' && typeof ImageData !== 'undefined'
   ? createImageBitmap(new ImageData(1, 1))
@@ -117,15 +117,40 @@ void main() {
   vec2 gx = dFdx(xz), gy = dFdy(xz);
   float rwy = paintRunway(xz, gx, gy, max(max(length(gx), length(gy)), 0.004), albedo);
   wet *= 1.0 - rwy;
-  vec3 n = normalize(mix(vec3(0.0, 1.0, 0.0), normalize(vN), 0.75));
+  // Full un-flattened terrain normal + subtle multi-scale micro-relief so slopes, ridges, and ground read crisply
+  float foot = max(length(fwidth(vRel.xz)), 0.004);
+  vec3 baseN = normalize(vN);
+  vec3 n = baseN;
+  float landMask = (1.0 - wet) * (1.0 - rwy);
+  float grain = 0.0;
+  if (landMask > 0.01 && dist < 24000.0) {
+    float slope = 1.0 - clamp(baseN.y, 0.0, 1.0);
+    // Medium-scale rocky/ridge relief (~28 m) + fine close-up ground micro-texture (~4.5 m)
+    float wMed = smoothstep(24.0, 3.0, foot) * (0.28 + 0.55 * smoothstep(0.05, 0.38, slope));
+    float wFine = smoothstep(3.5, 0.4, foot) * 0.22;
+    vec2 dN = vec2(0.0);
+    if (wMed > 0.001) {
+      vec2 g1 = noiseSlope(xz * 0.036);
+      dN += g1 * (0.24 * wMed);
+      grain += (g1.x + g1.y) * 0.035 * wMed;
+    }
+    if (wFine > 0.001) {
+      vec2 g2 = noiseSlope(xz * 0.22 + 19.3);
+      dN += g2 * (0.18 * wFine);
+      grain += (g2.x - g2.y) * 0.045 * wFine;
+    }
+    n = normalize(vec3(baseN.x - dN.x * landMask, baseN.y, baseN.z - dN.y * landMask));
+  }
   float ndl = max(dot(n, uLightDir), 0.0);
+  // Subtle relief contrast: steep sunward faces catch stronger light, shaded faces & valleys deepen naturally
+  float skyVis = mix(0.62, 1.0, clamp(0.5 + 0.5 * n.y, 0.0, 1.0));
   // shadow of the cloud deck: follow the sun ray up to the layer
   float up = max(uLightDir.y, 0.06);
   vec2 sp = xz + uLightDir.xz * ((uLow.x + uLow.y) * 0.5 - vAlt) / up;
   float shade = 1.0 - 0.78 * cloudCover(sp, uLow.z) * step(vAlt, uLow.x);
   shade *= 1.0 - 0.55 * cloudCover(sp * 0.37 + 9000.0, uMid.z);
-  vec3 light = uSunLight * ndl * shade * 1.05 + uAmbient;
-  vec3 col = albedo * light;
+  vec3 light = uSunLight * ndl * shade * 1.15 + uAmbient * skyVis;
+  vec3 col = albedo * (1.0 + grain * landMask) * light;
   // towns at night: lit where the imagery is pale and grey
   if (uNight > 0.01) {
     float lum = dot(albedo, vec3(0.3, 0.5, 0.2));
@@ -140,9 +165,8 @@ void main() {
     vec3 lamp = mix(vec3(1.0, 0.62, 0.28), vec3(1.0, 0.86, 0.66), hash21(cell + 3.0));
     col += uNight * urban * glow * lamp * 0.045 * (1.0 - wet) * (1.0 - rwy);
   }
-  // the blurred picture and the pixel's footprint need screen derivatives, which are only defined outside a branch
+  // the blurred picture needs screen derivatives, which are only defined outside a branch
   vec3 soft = texture2D(map, vUv, 1.7).rgb;
-  float foot = max(length(fwidth(vRel.xz)), 0.004);
   if (wet > 0.004) col = mix(col, water(dir, xz, shade, soft, foot), wet);
   col = applyHaze(col, dir, dist, vAlt);
   gl_FragColor = vec4(col, dist * 0.001);
@@ -312,7 +336,7 @@ export class Terrain {
         return entry;
       })();
       this.dem.set(key, entry);
-      if (this.dem.size > 260) this.pruneDem();
+      if (this.dem.size > 480) this.pruneDem();
     }
     entry.used = this.frame;
     return entry.promise;
@@ -543,7 +567,7 @@ export class Terrain {
         for (const c of node.children) this.visit(c);
         return;
       }
-    } else if (node.children && (blocked || d > node.size * SPLIT * 1.3)) {
+    } else if (node.children && (blocked || d > node.size * SPLIT * 1.65)) {
       for (const c of node.children) this.disposeNode(c);
       node.children = null;
     }
@@ -579,7 +603,7 @@ export class Terrain {
 
     const t0 = performance.now();
     this.buildQueue.sort((a, b) => a.z - b.z);
-    while (this.buildQueue.length && performance.now() - t0 < 5) {
+    while (this.buildQueue.length && performance.now() - t0 < 3.5) {
       const node = this.buildQueue.shift();
       if (!node.disposed) this.build(node);
     }

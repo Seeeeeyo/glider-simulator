@@ -26,6 +26,8 @@ uniform sampler2D uTex;
 uniform float uExposure;
 uniform float uFade;
 uniform float uGrey;
+uniform float uCloudFog;
+uniform float uSunGlare;
 uniform float uSharpness;
 uniform vec2 uInvRes;
 varying vec2 vUv;
@@ -56,6 +58,16 @@ void main() {
 
   vec2 q = vUv - 0.5;
   c *= 1.0 - 0.24 * dot(q, q);
+  // Subtle curved plexiglass sun glare & faint canopy micro-scratches when looking toward sun
+  if (uSunGlare > 0.005) {
+    float radial = exp(-dot(q, q) * 3.8);
+    float scratch = pow(max(0.0, sin((vUv.x * 46.0 + vUv.y * 19.0)) * sin((vUv.x * 13.0 - vUv.y * 37.0))), 8.0);
+    c = clamp(c + vec3(1.0, 0.94, 0.84) * uSunGlare * (0.24 * radial + 0.10 * scratch), 0.0, 1.0);
+  }
+  // Progressive cumulus cloud-entry whiteout (IMC)
+  if (uCloudFog > 0.005) {
+    c = mix(c, vec3(0.84, 0.87, 0.91), clamp(uCloudFog, 0.0, 0.94));
+  }
   c = mix(c, vec3(dot(c, vec3(0.3, 0.55, 0.15))), uGrey);
   c = pow(c, vec3(1.0 / 2.2));
   float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
@@ -67,7 +79,7 @@ export class Pipeline {
     this.r = renderer;
     this.clouds = clouds;
     renderer.autoClear = false;
-    const maxSamples = Math.min(8, (renderer.capabilities && renderer.capabilities.maxSamples) || 4);
+    const maxSamples = Math.min(4, (renderer.capabilities && renderer.capabilities.maxSamples) || 4);
     const hdr = { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
     // rtScene keeps samples: 0 so linear scene depth in alpha never blends sky (9000 km) with mountain silhouettes
     this.rtScene = new THREE.WebGLRenderTarget(4, 4, { ...hdr, depthBuffer: true });
@@ -85,6 +97,8 @@ export class Pipeline {
         uExposure: { value: 1 },
         uFade: { value: 1 },
         uGrey: { value: 0 },
+        uCloudFog: { value: 0 },
+        uSunGlare: { value: 0 },
         uSharpness: { value: 0.68 },
         uInvRes: { value: new THREE.Vector2(1 / 1920, 1 / 1080) },
       },
@@ -113,7 +127,7 @@ export class Pipeline {
     this.rtCloud.setSize(cw, ch);
     this.composite.uniforms.uTexel.value.set(1.5 / cw, 1.5 / ch);
   }
-  render(world, worldCam, near, nearCam, exposure, fade = 1, grey = 0) {
+  render(world, worldCam, near, nearCam, exposure, fade = 1, grey = 0, cloudFog = 0, sunGlare = 0) {
     const r = this.r;
     r.setRenderTarget(this.rtScene);
     r.clear();
@@ -134,6 +148,8 @@ export class Pipeline {
     this.final.uniforms.uExposure.value = exposure;
     this.final.uniforms.uFade.value = fade;
     this.final.uniforms.uGrey.value = grey;
+    this.final.uniforms.uCloudFog.value = cloudFog;
+    this.final.uniforms.uSunGlare.value = sunGlare;
     this.quad.material = this.final;
     r.setRenderTarget(null);
     r.render(this.quadScene, this.quadCam);

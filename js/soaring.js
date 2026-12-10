@@ -28,6 +28,14 @@ export class ThermalField {
   constructor() {
     this.mode = 'classic';
     this.cell = 2400;          // one primary thermal cell every ~2.4 km
+    this.sunDir = { e: 0.3, n: -0.4, u: 0.85 };
+  }
+
+  setSun(lightDir) {
+    if (!lightDir) return;
+    this.sunDir.e = lightDir.x;
+    this.sunDir.u = lightDir.y;
+    this.sunDir.n = -lightDir.z;
   }
 
   get scale() {
@@ -69,11 +77,25 @@ export class ThermalField {
     const topAlt = Math.max(gh + 950, low && low.cover > 0.08 ? low.base + 80 : air.elev + 1850);
     if (alt > topAlt + 160) return 0;
 
-    // Vertical envelope: smooth ramp off the ground, full strength through mid-layer, soft cap at cloud base
+    // Vertical envelope: smooth ramp off the ground, full strength through mid-layer,
+    // cloud-base suck in the upper 240 m under active Cu, then soft cap at cloud base
     const lowRamp = clamp((agl - 25) / 140, 0, 1);
     const topMargin = (topAlt - alt) / 220;
     const highRamp = topMargin >= 1 ? 1 : topMargin <= -0.5 ? 0 : clamp((topMargin + 0.5) / 1.5, 0, 1);
-    const env = lowRamp * (3 - 2 * lowRamp) * highRamp;
+    const cloudSuck = low && low.cover > 0.08 && alt > topAlt - 260 && alt < topAlt + 20
+      ? 1 + 0.24 * Math.sin(clamp((alt - (topAlt - 260)) / 280, 0, 1) * Math.PI)
+      : 1;
+    // Terrain sun-slope trigger: sun-facing mountain faces generate stronger thermals than shaded slopes
+    let sunSlopeBoost = 1.0;
+    if (air.terrain && this.sunDir.u > 0.08) {
+      const s = 140;
+      const dhdn = (air.terrain.heightAt(e, n + s) - air.terrain.heightAt(e, n - s)) / (2 * s);
+      const dhde = (air.terrain.heightAt(e + s, n) - air.terrain.heightAt(e - s, n)) / (2 * s);
+      const il = 1 / Math.hypot(dhde, 1, dhdn);
+      const ins = (-dhde * this.sunDir.e + this.sunDir.u - dhdn * this.sunDir.n) * il;
+      sunSlopeBoost = clamp(0.72 + 0.65 * Math.max(0, ins), 0.68, 1.38);
+    }
+    const env = lowRamp * (3 - 2 * lowRamp) * highRamp * cloudSuck * sunSlopeBoost;
     if (env <= 0.001) return 0;
 
     // Plume drift with lower-boundary-layer wind + altitude wind lean

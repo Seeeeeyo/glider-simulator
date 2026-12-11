@@ -1,0 +1,61 @@
+// Diamond DA40-180 Diamond Star (Lycoming IO-360-M1A 180 hp, MT constant-speed propeller).
+// Sources: EASA TCDS EASA.A.022 & Diamond DA40 AFM (Doc. 6.01.01-E):
+//   Span 11.94 m (39.17 ft), wing area 13.54 m² (Wortmann FX 63-137 composite wing + winglets),
+//   length 8.01 m, height 1.97 m, empty 795 kg, MTOW 1150 kg, T-tail, 180 hp @ 2700 rpm.
+export default {
+  id: 'da40',
+  name: 'Diamond DA40 Star',
+  role: 'Composite T-tail tourer',
+  power: '180 hp · 147 kt',
+  category: 'ga',
+  mass: { empty: 795, max: 1150, payload: 215, fuel: 106, fuelMax: 140 },
+  inertia: { Ixx: 1420, Iyy: 1790, Izz: 2810 },
+  wing: {
+    span: 11.94, area: 13.54, x: 0.03, z: 0.32, strips: 40,
+    chord: [[0, 1.38], [2.8, 1.26], [5.97, 0.78]],
+    twist: [[0, 2.0], [5.97, -0.8]],
+    dihedral: 5.0, dihedralEff: 3.6,
+    section: { slope: 0.98, alpha0: -3.2, clmax: [1.70, 1.70], clmin: 0.95, sep: 0.25, cd0: 0.0062, k: 0.012, clmd: 0.35, cm0: -0.075 },
+    flap: { y0: 0.65, y1: 3.55, dAlpha0: 13.5, dClmax: 1.12, dCd: 0.058, dCm: 0.18, time: 4.5, detents: [0, 15, 42] },
+    aileron: { y0: 3.58, y1: 5.65, tau: 0.44, up: 20, down: 15 },
+  },
+  htail: { xLE: -4.42, sweep: 0.14, z: -1.38, halfSpan: 1.56, chord: [0.68, 0.50], area: 1.84, incidence: -1.6, e: 0.86, slope: 0.96, clmax: 1.18, tau: 0.58 },
+  fin: { xLE: -4.18, sweep: 0.62, h0: 0.02, h1: 1.42, chord: [1.22, 0.68], area: 1.34, a: 2.45, clmax: 1.22, tau: 0.58 },
+  controls: { elevUp: 24, elevDown: 16, trim: 11, rudder: 25 },
+  cockpit: { controls: 'stick' },
+  body: {
+    stations: [[2.05, 0.6, 0.62, 0.82], [1.35, 0.6, 0.82, 1.02], [0.55, 0.8, 1.16, 1.18], [-0.30, 0.8, 1.20, 1.18], [-1.20, 0.9, 1.02, 0.96], [-2.25, 1.0, 0.64, 0.56], [-3.40, 1.1, 0.42, 0.34], [-4.50, 1.1, 0.32, 0.20]],
+    munkYaw: 1.85, munkPitch: 1.45, cda: 0.195,
+  },
+  parts: [
+    { r: [1.65, 0, 0.86], cda: 0.015 }, { r: [-0.34, -1.42, 0.88], cda: 0.017 }, { r: [-0.34, 1.42, 0.88], cda: 0.017 },
+  ],
+  gear: {
+    rest: 1.02, restPitch: 0.002,
+    contacts: [
+      { name: 'nose', r: [1.65, 0, 1.08], k: 32000, c: 3000, wheel: true, steer: 1 },
+      { name: 'left', r: [-0.34, -1.42, 1.09], k: 58000, c: 4800, wheel: true, brake: 'L' },
+      { name: 'right', r: [-0.34, 1.42, 1.09], k: 58000, c: 4800, wheel: true, brake: 'R' },
+      { name: 'prop', r: [2.25, 0, 0.78], k: 60000, c: 6000 },
+      { name: 'belly', r: [0.2, 0, 0.56], k: 65000, c: 6000 },
+      { name: 'tail', r: [-4.6, 0, 0.16], k: 60000, c: 6000 },
+      { name: 'tipL', r: [0.0, -5.97, -0.22], k: 60000, c: 6000 },
+      { name: 'tipR', r: [0.0, 5.97, -0.22], k: 60000, c: 6000 },
+      { name: 'fin', r: [-4.6, 0, -1.45], k: 60000, c: 6000 },
+    ],
+  },
+  engine: { gross: 552, rpmMax: 2700, peak: 2450, f0: 20, f1: 34, inertia: 2.2, idleRpm: 650 },
+  prop: { D: 1.88, blades: 3, pitch: 1.07, chord: 0.118, hub: [2.22, -0.10], governor: { min: 1900, max: 2700, range: 20.5 } },
+  limits: { vne: 178, vno: 129, vfe: 108, vs0: 49, vs1: 52 },
+  handbook: {
+    source: 'Diamond DA40-180 AFM (Doc 6.01.01-E), sea level, standard day, 1150 kg',
+    staticRpm: [2650, 110],
+    vs1Kcas: [52, 4], vs0Kcas: [49, 4], vmaxRpm: [2700, 100], bhp: [180, 9],
+    climb: { kias: 72, fpm: [1040, 160] },
+    cruise: { altFt: 8000, mixture: 0.62, ktas: [145, 7], gph: [10.0, 2.2] },
+    glide: { kias: 73, ratio: [11.4, 1.5] },
+    takeoff: { flaps: 0.36, rotateKias: 54, rollFt: [760, 220], over50Ft: [1380, 340] },
+    landing: { kias: 63, rollFt: [780, 220] },
+    handlingKias: 125,
+  },
+};

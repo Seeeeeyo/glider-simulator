@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cayley Glider — Whole-Earth Sailplane Simulator</title>
-<meta name="description" content="Whole-Earth 3D sailplane simulator with 240 Hz lifting-line vortex physics, sub-meter satellite terrain, thermals, ridge & wave lift, aerotow, winch launch, and native DIY cockpit hardware + iPad instrument panel support.">
+<title>Cayley Glider — Whole-Earth Sailplane &amp; Flight Simulator</title>
+<meta name="description" content="Whole-Earth 3D sailplane &amp; general aviation flight simulator with 240 Hz lifting-line vortex physics, 16 PBR gliders &amp; small aircraft, Google Earth 3D photogrammetry, thermals, ridge &amp; wave lift, and native DIY cockpit hardware + iPad panel support.">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -14,7 +14,7 @@
 <section id="menu" aria-label="Flight configuration">
   <div class="brand">
     <h1>Glider</h1>
-    <p class="lead">Whole-Earth sailplane simulator · 240 Hz vortex wing · Native ASK 21 cockpit &amp; iPad bezel link</p>
+    <p class="lead" id="brandLead">Whole-Earth sailplane &amp; GA flight simulator · 240 Hz vortex wing · 16 PBR gliders &amp; small aircraft</p>
   </div>
 
   <div class="setup-panel">
@@ -113,7 +113,7 @@
     <span><b id="hIas">90</b><u id="uIas">km/h</u></span>
     <span><b id="hAlt">1480</b><u id="uAlt">m</u></span>
     <span><b id="hTe">+0.0</b><u id="uVs">m/s</u></span>
-    <span><b id="hLd">34</b><u>:1</u></span>
+    <span><b id="hLd">34</b><u id="uLd">:1</u></span>
     <span><b id="hHdg">067</b><u>°</u></span>
   </div>
   <div class="state" id="hState"></div>
@@ -185,7 +185,7 @@
         <label class="inv-toggle"><input type="checkbox" id="invYaw"> Inv</label>
       </div>
       <div class="axis-row">
-        <span class="axis-name">Airbrake <em>GP6/7</em></span>
+        <span class="axis-name" id="axisAbName">Airbrake / Thr <em>GP6/7</em></span>
         <div class="bar-track"><div id="barAb" class="bar-fill"></div></div>
         <label class="inv-toggle"><input type="checkbox" id="invAb"> Inv</label>
       </div>

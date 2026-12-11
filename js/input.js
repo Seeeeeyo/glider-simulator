@@ -141,13 +141,26 @@ export class Input {
       c.yaw = clamp(y.yaw + pad.yaw, -1, 1);
     }
 
-    // Schempp-Hirth Airbrake: Pico Axis 3 (0 = closed, 1 = full aft) or W / S keys
-    if (pad.airbrake !== null) {
-      c.throttle = pad.airbrake;
+    const powered = !!fm.def.engine;
+    if (powered) {
+      // Powered small aircraft: W = increase throttle (push forward), S = reduce throttle (pull toward idle).
+      // Physical Pico lever (Axis 3): pushing forward (pad.airbrake = 0) -> 100% power; pulling aft -> idle!
+      if (pad.airbrake !== null) {
+        c.throttle = 1 - pad.airbrake;
+      }
+      if (k.has('KeyW')) c.throttle = clamp(c.throttle + 0.55 * dt, 0, 1);
+      if (k.has('KeyS')) c.throttle = clamp(c.throttle - 0.55 * dt, 0, 1);
+      c.spoiler = 0;
+      if (c.throttle > 0.14) c.park = false;
+    } else {
+      // Sailplane Schempp-Hirth Airbrake: Pico Axis 3 (0 = closed, 1 = full aft) or W / S keys
+      if (pad.airbrake !== null) {
+        c.throttle = pad.airbrake;
+      }
+      if (k.has('KeyS')) c.throttle = clamp(c.throttle + 0.55 * dt, 0, 1); // S = pull airbrake aft (more brake)
+      if (k.has('KeyW')) c.throttle = clamp(c.throttle - 0.55 * dt, 0, 1); // W = push airbrake forward (close)
+      c.spoiler = c.throttle;
     }
-    if (k.has('KeyS')) c.throttle = clamp(c.throttle + 0.55 * dt, 0, 1); // S = pull airbrake aft (more brake)
-    if (k.has('KeyW')) c.throttle = clamp(c.throttle - 0.55 * dt, 0, 1); // W = push airbrake forward (close)
-    c.spoiler = c.throttle;
 
     // Fine trim nudge keys
     if (k.has('BracketRight') || k.has('KeyK')) c.trim = clamp(c.trim + 0.14 * dt, -1, 1);

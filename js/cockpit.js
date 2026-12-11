@@ -78,30 +78,36 @@ class Gauge {
   end() { this.tex.needsUpdate = true; }
 }
 
-// 1. Winter Sailplane Airspeed Indicator (Metric km/h or Imperial knots + MacCready Speed-to-Fly bug)
+// 1. Airspeed Indicator (Sailplane Winter ASI or General Aviation ASI with exact POH speed arcs)
 class GliderASI extends Gauge {
-  constructor(lim = { vs0: 40, vs1: 40, vno: 97, vne: 151 }) {
+  constructor(lim = { vs0: 40, vs1: 40, vno: 97, vne: 151 }, powered = false) {
     super();
     this.lim = lim;
+    this.powered = powered;
     this.units = null;
   }
   buildFace(units) {
     this.units = units;
     const metric = units !== 'imperial';
     const k = metric ? KT * 3.6 : 1;
-    const vmin = metric ? 40 : 20, vmax = metric ? 300 : 160;
-    const step = metric ? 10 : 5, lab = metric ? 40 : 20;
+    const vneScaled = (this.lim.vne || 151) * k;
+    const vmin = metric ? 40 : 20;
+    const vmax = metric
+      ? (vneScaled > 310 ? 420 : 300)
+      : (vneScaled > 165 ? 230 : 160);
+    const step = metric ? (vmax > 320 ? 20 : 10) : (vmax > 170 ? 10 : 5);
+    const lab = metric ? (vmax > 320 ? 60 : 40) : (vmax > 170 ? 30 : 20);
     const ang = (v) => -160 + ((Math.max(vmin, Math.min(vmax, v)) - vmin) / (vmax - vmin)) * 320;
     this.ang = ang; this.spdScale = metric ? 3.6 : 1 / KT;
     const x = this.fx; faceBase(x);
-    if (this.lim.vfe) arc(x, ang(this.lim.vs0 * k), ang(this.lim.vfe * k), 100, 6, '#f1f1ec');
+    if (this.lim.vfe && this.lim.vfe > this.lim.vs0 + 2) arc(x, ang(this.lim.vs0 * k), ang(this.lim.vfe * k), 100, 6, '#f1f1ec');
     arc(x, ang(this.lim.vs1 * k), ang(this.lim.vno * k), 108, 7, '#2fa24a');
     arc(x, ang(this.lim.vno * k), ang(this.lim.vne * k), 108, 7, '#e0b020');
     tick(x, ang(this.lim.vne * k), 92, 115, 4.5, '#e03a2e');
-    // yellow approach speed triangle at ~95 km/h (51 kt)
-    rimBug(x, ang(metric ? 95 : 51), 102, 7, '#f0c020');
+    const vRef = (this.lim.vs0 || 42) * 1.3 * k;
+    rimBug(x, ang(vRef), 102, 7, '#f0c020');
     for (let v = vmin; v <= vmax; v += step) tick(x, ang(v), v % lab === 0 ? 95 : 103, 113, v % lab === 0 ? 2.6 : 1.5);
-    for (let v = vmin; v <= vmax; v += lab) label(x, v, ang(v), 76, 18);
+    for (let v = vmin; v <= vmax; v += lab) label(x, v, ang(v), 76, 17);
     text(x, 'AIRSPEED', C, C - 32, 10, '#9aa0a8', 600);
     text(x, metric ? 'km/h' : 'KNOTS', C, C + 36, 13, '#d0d4da', 600);
     this.last = null;
@@ -109,21 +115,43 @@ class GliderASI extends Gauge {
   draw(iasMs, stfMs, units = 'metric') {
     if (this.units !== units) this.buildFace(units);
     const v = iasMs * this.spdScale, stf = (stfMs || 0) * this.spdScale;
-    const key = Math.round(v * 3) + Math.round(stf) * 2000;
+    const key = Math.round(v * 3) + (this.powered ? 0 : Math.round(stf) * 2000);
     if (key === this.last) return; this.last = key;
     const x = this.begin();
-    if (stfMs > 5) rimBug(x, this.ang(stf), 113, 8, '#ff5b1f'); // MacCready Speed-to-Fly command bug
+    if (!this.powered && stfMs > 5) rimBug(x, this.ang(stf), 113, 8, '#ff5b1f'); // MacCready Speed-to-Fly command bug
     needle(x, this.ang(v), 97, 18, 4.2);
     hub(x); this.end();
   }
 }
 
-// 2. Dual Total-Energy Variometer + 20s Averager + Digital Netto Window
+// 2. Dual Total-Energy Variometer (Sailplanes) or Vertical Speed Indicator (Small Powered Aircraft)
 class GliderVario extends Gauge {
-  constructor() { super(); this.units = null; }
+  constructor(powered = false) { super(); this.powered = powered; this.units = null; }
   buildFace(units) {
     this.units = units;
     const metric = units !== 'imperial';
+    if (this.powered) {
+      // General Aviation VSI: +-10 m/s (Metric) or +-20 x 100 ft/min (Imperial)
+      const vmax = metric ? 10 : 20, step = metric ? 1 : 2, lab = metric ? 2 : 5;
+      const ang = (v) => -90 + (Math.max(-vmax, Math.min(vmax, v)) / vmax) * 155;
+      this.ang = ang;
+      this.vsScale = metric ? 1 : (60 / FT) / 100; // m/s or hundreds of ft/min
+      this.vmax = vmax;
+      const x = this.fx; faceBase(x);
+      for (let v = -vmax; v <= vmax + 1e-6; v += step) {
+        const big = Math.abs(v / lab - Math.round(v / lab)) < 1e-4;
+        tick(x, ang(v), big ? 95 : 103, 113, big ? 2.6 : 1.4);
+        if (big) label(x, Math.abs(Math.round(v)), ang(v), 76, 17);
+      }
+      text(x, 'VERTICAL SPD', C + 8, C - 42, 9.5, '#9aa0a8');
+      text(x, metric ? 'm/s' : '100 FT/MIN', C + 52, C - 18, 10, '#cfd3d8');
+      text(x, 'UP', C - 14, C - 24, 10, '#46c966');
+      text(x, 'DN', C - 14, C + 24, 10, '#e0584c');
+      x.fillStyle = '#070809'; x.fillRect(C + 24, C - 4, 70, 24);
+      x.strokeStyle = '#34383e'; x.lineWidth = 1; x.strokeRect(C + 24, C - 4, 70, 24);
+      this.last = null;
+      return;
+    }
     const vmax = metric ? 5 : 10, step = metric ? 0.5 : 1, lab = metric ? 1 : 2;
     const ang = (v) => -90 + (Math.max(-vmax, Math.min(vmax, v)) / vmax) * 150;
     this.ang = ang; this.vsScale = metric ? 1 : 1 / KT; this.vmax = vmax;
@@ -146,6 +174,18 @@ class GliderVario extends Gauge {
   }
   draw(teMs, avgMs = 0, nettoMs = 0, units = 'metric') {
     if (this.units !== units) this.buildFace(units);
+    if (this.powered) {
+      const metric = units !== 'imperial';
+      const v = teMs * this.vsScale;
+      const key = Math.round(v * 15);
+      if (key === this.last) return; this.last = key;
+      const x = this.begin();
+      const disp = metric ? `${teMs >= 0 ? '+' : ''}${teMs.toFixed(1)}` : `${teMs >= 0 ? '+' : ''}${Math.round((teMs * 60 / FT) / 20) * 20}`;
+      text(x, disp, C + 59, C + 9, 12.5, teMs > 0.4 ? '#4be374' : teMs < -1.5 ? '#f06b5e' : '#e6e8ec', 700);
+      needle(x, this.ang(v), 98, 18, 4.2);
+      hub(x); this.end();
+      return;
+    }
     const v = teMs * this.vsScale, avg = avgMs * this.vsScale, net = nettoMs * this.vsScale;
     const key = Math.round(v * 25) + Math.round(avg * 10) * 1000 + Math.round(net * 10) * 50000;
     if (key === this.last) return; this.last = key;
@@ -279,7 +319,43 @@ class GliderGMeter extends Gauge {
   }
 }
 
-// 7. Sunlight-Readable XC Glide Computer & Moving Map
+// 6b. Piston Engine RPM Tachometer + Fuel Bar (Small Powered Aircraft)
+class EngineTach extends Gauge {
+  constructor(rpmMax = 2700) {
+    super();
+    this.rpmMax = rpmMax;
+    const vmax = 30; // hundreds of RPM (0..3000)
+    this.ang = (r100) => -135 + (Math.max(0, Math.min(vmax, r100)) / vmax) * 270;
+    const x = this.fx; faceBase(x);
+    arc(x, this.ang(19), this.ang(rpmMax / 100), 108, 7, '#2fa24a');
+    tick(x, this.ang(rpmMax / 100), 92, 115, 4.5, '#e03a2e');
+    for (let r = 0; r <= 30; r += 1) {
+      const big = r % 5 === 0;
+      tick(x, this.ang(r), big ? 94 : 103, 113, big ? 2.6 : 1.4);
+      if (big) label(x, r, this.ang(r), 74, 18);
+    }
+    text(x, 'RPM ×100', C, C - 32, 10, '#9aa0a8', 600);
+    x.fillStyle = '#070809'; x.fillRect(C - 38, C + 26, 76, 24);
+    x.strokeStyle = '#34383e'; x.lineWidth = 1; x.strokeRect(C - 38, C + 26, 76, 24);
+  }
+  resetPeaks() { this.last = null; }
+  draw(rpm, fuelFrac = 1) {
+    const r = Math.max(0, rpm || 0);
+    const f = clamp(fuelFrac ?? 1, 0, 1);
+    const key = Math.round(r / 10) + Math.round(f * 50) * 1000;
+    if (key === this.last) return; this.last = key;
+    const x = this.begin();
+    text(x, `${Math.round(r / 10) * 10}`, C, C + 39, 15, r > this.rpmMax + 40 ? '#f06b5e' : '#ffffff', 700);
+    // Fuel quantity bar below digital RPM drum
+    x.fillStyle = '#1b2028'; x.fillRect(C - 34, C + 56, 68, 6);
+    x.fillStyle = f < 0.18 ? '#f05448' : '#3ee075';
+    x.fillRect(C - 34, C + 56, Math.round(68 * f), 6);
+    needle(x, this.ang(r / 100), 96, 16, 4.4);
+    hub(x); this.end();
+  }
+}
+
+// 7. Sunlight-Readable XC Glide Computer & GPS Moving Map
 class XCComputer {
   constructor() {
     this.canvas = document.createElement('canvas');
@@ -343,7 +419,7 @@ class XCComputer {
       for (let i = 0; i < d.traffic.length; i++) {
         const tr = d.traffic[i];
         const [px, py] = toMap(tr.e - d.e, tr.n - d.n);
-        if (px < 6 || px > w - 6 || py < 36 || py > h - 30) continue;
+        if (px < 6 || px > W - 6 || py < 46 || py > H - 48) continue;
         const col = tr.threat >= 2 ? '#ff3b30' : tr.threat === 1 ? '#ffb300' : '#40d8ff';
         x.save();
         x.translate(px, py);
@@ -433,14 +509,21 @@ class XCComputer {
     x.fillText(`${wSpd} ${metric ? 'km/h' : 'kt'}`, 10, 88);
     x.restore();
 
-    // Bottom data boxes: L/D · MacCready · GS · Config
+    // Bottom data boxes: Sailplane (L/D · MC · GS · CFG) vs Powered GA (RPM · THR · GS · FUEL)
     x.fillStyle = '#11161d'; x.fillRect(2, 194, W - 4, 44);
-    const cells = [
-      ['L/D', `${Math.round(d.ld || 0)}`],
-      ['MC', `${(d.mc || 0).toFixed(1)}`],
-      ['GS', `${Math.round(metric ? (d.gsMs || 0) * 3.6 : d.gs || 0)}`],
-      ['CFG', d.cfgLabel || 'CLEAN'],
-    ];
+    const cells = d.powered
+      ? [
+          ['RPM', `${Math.round((d.rpm || 0) / 10) * 10}`],
+          ['THR', `${Math.round((d.throttle || 0) * 100)}%`],
+          ['GS', `${Math.round(metric ? (d.gsMs || 0) * 3.6 : d.gs || 0)}`],
+          ['FUEL', metric ? `${Math.round((d.fuelKg || 0) / 0.72)}L` : `${((d.fuelKg || 0) / 0.72 / 3.785).toFixed(0)}g`],
+        ]
+      : [
+          ['L/D', `${Math.round(d.ld || 0)}`],
+          ['MC', `${(d.mc || 0).toFixed(1)}`],
+          ['GS', `${Math.round(metric ? (d.gsMs || 0) * 3.6 : d.gs || 0)}`],
+          ['CFG', d.cfgLabel || 'CLEAN'],
+        ];
     cells.forEach(([k, val], i) => {
       const cx = 40 + i * 80;
       x.fillStyle = '#7e8794'; x.font = `600 10px ${FONT}`; x.textAlign = 'center';
@@ -455,6 +538,8 @@ class XCComputer {
 
 export function buildCockpit(def = null) {
   const lim = def ? def.limits : undefined;
+  const powered = !!(def && def.engine);
+  const useYoke = powered && def.cockpit && def.cockpit.controls === 'yoke';
   const group = new THREE.Group();
   const interior = new THREE.Group();    // hidden in Canopy-Only Home-Cockpit mode!
   const canopyOverlay = new THREE.Group(); // stays visible in BOTH 3D Cockpit & Canopy-Only modes (Yaw String!)
@@ -518,15 +603,15 @@ export function buildCockpit(def = null) {
     return gauge;
   };
 
-  // Top row (80 mm primary soaring instruments): ASI · Total-Energy Vario · Altimeter
+  // Top row (80 mm primary instruments): ASI · Vario/VSI · Altimeter
   const g = {
-    asi:     mount(new GliderASI(lim),  -0.108, 0.382, 0.044),
-    vario:   mount(new GliderVario(),    0.000, 0.392, 0.045),
-    alt:     mount(new GliderAlt(),      0.108, 0.382, 0.044),
-    // Flanking 57 mm instruments: Compass (left), Slip/Turn (bottom), G-Meter (right)
-    compass: mount(new GliderCompass(), -0.118, 0.278, 0.033),
-    slip:    mount(new GliderSlipTurn(), 0.000, 0.192, 0.032),
-    g:       mount(new GliderGMeter(),   0.118, 0.278, 0.033),
+    asi:     mount(new GliderASI(lim, powered), -0.108, 0.382, 0.044),
+    vario:   mount(new GliderVario(powered),     0.000, 0.392, 0.045),
+    alt:     mount(new GliderAlt(),              0.108, 0.382, 0.044),
+    // Flanking 57 mm instruments: Compass (left), Slip/Turn (bottom), Engine Tach or G-Meter (right)
+    compass: mount(new GliderCompass(),         -0.118, 0.278, 0.033),
+    slip:    mount(new GliderSlipTurn(),         0.000, 0.192, 0.032),
+    g:       mount(powered ? new EngineTach(def.engine.rpmMax || 2700) : new GliderGMeter(), 0.118, 0.278, 0.033),
   };
 
   // Center XC Moving Map & Glide Computer Display
@@ -551,9 +636,31 @@ export function buildCockpit(def = null) {
   const boot = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.062, 0.05, 16), darkMat);
   boot.position.y = 0.025;
   stickPivot.add(rod, grip, trimPaddle, boot);
+  stickPivot.visible = !useYoke;
   interior.add(stickPivot);
 
-  // 2. Left-Wall Blue Schempp-Hirth Airbrake Handle (slides 220 mm aft + 30 mm TPU brake zone)
+  // 1b. General Aviation Control Yoke (for Cessna 152/172/182 & Piper PA-28)
+  const yokeGroup = new THREE.Group();
+  yokeGroup.position.set(0, 0.215, -0.15);
+  const yokeShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.30, 14), steel);
+  yokeShaft.rotation.x = Math.PI / 2;
+  yokeShaft.position.z = -0.14;
+  const yokeWheel = new THREE.Group();
+  yokeWheel.position.z = 0.02;
+  const crossBar = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.022, 0.020), bezelMat);
+  const centerPad = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.040, 0.026), darkMat);
+  yokeWheel.add(crossBar, centerPad);
+  for (const sd of [-1, 1]) {
+    const horn = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.014, 0.105, 12), bezelMat);
+    horn.position.set(sd * 0.10, 0.036, 0.008);
+    horn.rotation.z = -sd * 0.12;
+    yokeWheel.add(horn);
+  }
+  yokeGroup.add(yokeShaft, yokeWheel);
+  yokeGroup.visible = useYoke;
+  interior.add(yokeGroup);
+
+  // 2. Left-Wall Blue Schempp-Hirth Airbrake Handle (Sailplane) or Black/Red Throttle Quadrant (Powered GA)
   const airbrakeSlide = new THREE.Group();
   airbrakeSlide.position.set(-0.295, 0.14, -0.22);
   const abRail = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.34, 10), steel);
@@ -561,10 +668,18 @@ export function buildCockpit(def = null) {
   interior.add(abRail);
   abRail.position.set(-0.295, 0.11, -0.14);
   const abArm = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.065, 0.028), steel);
-  const abGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.095, 14), blueGripMat);
+  const abGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.095, 14), powered ? bezelMat : blueGripMat);
   abGrip.rotation.z = Math.PI / 2; abGrip.position.set(0.032, 0.038, 0);
   airbrakeSlide.add(abArm, abGrip);
   interior.add(airbrakeSlide);
+
+  // Mixture vernier knob on Powered GA panel
+  const mixMat = new THREE.MeshStandardMaterial({ color: 0xd93226, roughness: 0.42 });
+  const mixKnob = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.024, 16), mixMat);
+  mixKnob.rotation.x = Math.PI / 2;
+  mixKnob.position.set(0.095, 0.172, PZ + 0.026);
+  mixKnob.visible = powered;
+  interior.add(mixKnob);
 
   // 3. Left-Wall Green Trim Lever
   const trimLever = new THREE.Group();
@@ -581,6 +696,7 @@ export function buildCockpit(def = null) {
   const towBall = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.014, 0.022, 18), yellowTowMat);
   towBall.rotation.x = Math.PI / 2; towBall.position.z = 0.012;
   towKnob.add(towStem, towBall);
+  towKnob.visible = !powered;
   interior.add(towKnob);
 
   // ---- Canopy Plexiglass Red Wool Yaw String (Visible in BOTH 3D Cockpit & Canopy-Only Home Cockpit!)
@@ -600,6 +716,7 @@ export function buildCockpit(def = null) {
   const yawMat = new THREE.LineBasicMaterial({ color: 0xff3b28, linewidth: 2 });
   const yawLine = new THREE.Line(yawGeo, yawMat);
   yawAnchor.add(yawLine);
+  yawAnchor.visible = !powered;
   canopyOverlay.add(yawAnchor);
 
   let phase = 0, stringAng = 0, towPullAnim = 0;
@@ -635,14 +752,19 @@ export function buildCockpit(def = null) {
       if (!interior.visible) return;
 
       phase ^= 1;
-      g.vario.draw(d.te ?? ind.vsInd, d.varioAvg || 0, d.netto || 0, units);
+      g.vario.draw(powered ? ind.vsInd : (d.te ?? ind.vsInd), d.varioAvg || 0, d.netto || 0, units);
       if (phase) {
         g.asi.draw(ind.ias, d.stf || 0, units);
         g.alt.draw(ind.altInd, fm.kollsman, units);
         g.compass.draw(ind.compass ?? o.heading);
       } else {
         g.slip.draw(ind.slip, ind.turnRate);
-        g.g.draw(o.gLoad);
+        if (powered) {
+          const fuelMax = (fm.def.mass && fm.def.mass.fuelMax) || 100;
+          g.g.draw(o.rpm, fm.fuel / fuelMax);
+        } else {
+          g.g.draw(o.gLoad);
+        }
       }
       xc.draw(dt, d);
 
@@ -650,11 +772,17 @@ export function buildCockpit(def = null) {
       for (const m of mats) m.emissiveIntensity = glow;
       xcMat.emissiveIntensity = Math.min(0.62, 0.82 / exposure);
 
-      // Animate physical cockpit controls
+      // Animate physical cockpit controls (Stick or Yoke + Airbrake or Throttle)
       stickPivot.rotation.set(c.pitch * 0.28, 0, -c.roll * 0.28);
+      yokeGroup.position.z = -0.15 + c.pitch * 0.045;
+      yokeWheel.rotation.z = -c.roll * 0.85;
       trimPaddle.rotation.x = d.trimHeld ? -0.32 : 0;
-      const abTravel = clamp(c.spoiler || 0, 0, 1);
-      airbrakeSlide.position.z = -0.24 + abTravel * 0.19 + (c.brakeL || 0) * 0.025;
+      if (powered) {
+        airbrakeSlide.position.z = -0.05 - clamp(c.throttle || 0, 0, 1) * 0.19;
+      } else {
+        const abTravel = clamp(c.spoiler || 0, 0, 1);
+        airbrakeSlide.position.z = -0.24 + abTravel * 0.19 + (c.brakeL || 0) * 0.025;
+      }
       trimLever.position.z = -0.08 + clamp(c.trim || 0, -1, 1) * 0.065;
       if (d.towPull) towPullAnim = 1.0;
       else towPullAnim = Math.max(0, towPullAnim - dt * 3.5);

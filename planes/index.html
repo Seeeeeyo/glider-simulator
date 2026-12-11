@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>3D Sailplane Hangar — Cayley Glider</title>
+<title>3D Aircraft Hangar — Cayley Glider</title>
 <style>
   :root {
     --bg: #0c1017;
@@ -92,27 +92,33 @@
 
 <header class="topbar">
   <div class="title-wrap">
-    <h1>3D Sailplane Hangar</h1>
-    <p>Drag to orbit · Scroll to zoom · Test live AF airbrakes, control surfaces &amp; wing flex</p>
+    <h1>3D Aircraft Hangar</h1>
+    <p>Drag to orbit · Scroll to zoom · Inspect all 16 PBR sailplanes &amp; small aircraft, control surfaces, flaps &amp; propellers</p>
   </div>
-  <a id="flyLink" class="back-btn" href="../">Fly This Glider →</a>
+  <a id="flyLink" class="back-btn" href="../">Fly This Aircraft →</a>
 </header>
 
 <aside class="sidebar">
-  <div class="sec-title">Sailplane Fleet + Towplane (8 PBR GLBs)</div>
-  <div id="fleetList"></div>
+  <div class="sec-title">Small Powered Aircraft (9 PBR GLBs)</div>
+  <div id="gaList" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px;"></div>
+  <div class="sec-title">Sailplane Fleet (7 PBR GLBs)</div>
+  <div id="fleetList" style="display:flex;flex-direction:column;gap:6px;"></div>
 </aside>
 
 <aside class="inspector">
   <div class="sec-title" id="selName">Schleicher ASK 21</div>
   <div class="spec-grid">
     <div class="spec-box"><span>Span</span><b id="spSpan">17.0 m</b></div>
-    <div class="spec-box"><span>Best L/D</span><b id="spLd">34:1</b></div>
-    <div class="spec-box"><span>Ballast</span><b id="spBal">0 kg</b></div>
+    <div class="spec-box"><span id="spMidLbl">Best L/D</span><b id="spLd">34:1</b></div>
+    <div class="spec-box"><span id="spEndLbl">Ballast</span><b id="spBal">0 kg</b></div>
   </div>
-  <div class="ctrl-row">
-    <div class="ctrl-head"><span>AF / Airbrakes</span><b id="vAf">0%</b></div>
+  <div class="ctrl-row" id="rowAf">
+    <div class="ctrl-head"><span id="lblAf">AF / Airbrakes</span><b id="vAf">0%</b></div>
     <input type="range" id="sAf" min="0" max="1" step="0.01" value="0">
+  </div>
+  <div class="ctrl-row" id="rowFlap">
+    <div class="ctrl-head"><span>Wing Flaps</span><b id="vFlap">0°</b></div>
+    <input type="range" id="sFlap" min="0" max="1" step="0.02" value="0">
   </div>
   <div class="ctrl-row">
     <div class="ctrl-head"><span>Ailerons (Roll)</span><b id="vAil">0°</b></div>
@@ -139,8 +145,8 @@
 <script type="module">
 import * as THREE from '../vendor/three.module.js';
 import { GLTFLoader } from '../vendor/tiles-3d.module.js';
-import { AIRCRAFT, TOWPLANE } from '../js/aircraft/index.js';
-const ALL_PLANES = { ...AIRCRAFT, dr400: TOWPLANE };
+import { SAILPLANES, SMALL_AIRCRAFT, AIRCRAFT } from '../js/aircraft/index.js';
+const ALL_PLANES = AIRCRAFT;
 
 const canvas = document.getElementById('stage');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -189,18 +195,27 @@ function loadPlane(id) {
   const def = ALL_PLANES[id];
   if (!def) return;
   curDef = def;
+  const powered = !!def.engine;
   $('selName').textContent = def.name;
   $('spSpan').textContent = `${def.wing.span.toFixed(1)} m`;
-  $('spLd').textContent = def.polar ? `${def.polar.ldMax}:1` : '180 hp';
-  $('spBal').textContent = `${(def.mass && def.mass.ballastMax) || 0} kg`;
-  $('flyLink').href = AIRCRAFT[def.id] ? `../?plane=${def.id}` : '../';
-  for (const b of $('fleetList').children) b.classList.toggle('on', b.dataset.id === id);
+  $('spMidLbl').textContent = powered ? 'Power' : 'Best L/D';
+  $('spLd').textContent = powered ? (def.power || '180 hp') : `${def.polar.ldMax}:1`;
+  $('spEndLbl').textContent = powered ? 'Vno / Cruise' : 'Ballast';
+  $('spBal').textContent = powered ? `${def.limits.vno} kt` : `${(def.mass && def.mass.ballastMax) || 0} kg`;
+  $('lblAf').textContent = powered ? 'Propeller RPM' : 'AF / Airbrakes';
+  $('sAf').value = powered ? '0.45' : '0';
+  $('rowFlap').hidden = !def.wing.flap;
+  $('flyLink').href = `../?plane=${def.id}`;
+  $('flyLink').textContent = `Fly ${def.name} →`;
+  for (const b of document.querySelectorAll('.plane-btn')) b.classList.toggle('on', b.dataset.id === id);
 
   if (curModel) { scene.remove(curModel); curModel = null; curRig = null; }
+  window.hangarReady = false;
+  applyControls();
   loader.load(`../assets/${id}.glb`, (gltf) => {
     const model = gltf.scene;
     const half = def.wing.span / 2;
-    const rig = { wingPos: null, wingBaseY: null, winglets: [], ailL: null, ailR: null, flaps: [], airbrakes: [], elev: null, rudder: null };
+    const rig = { wingPos: null, wingBaseY: null, winglets: [], ailL: null, ailR: null, flaps: [], airbrakes: [], elev: null, rudder: null, prop: null };
     model.traverse((n) => {
       if (n.isMesh) { n.castShadow = true; n.receiveShadow = true; }
       const nm = n.name || '';
@@ -212,6 +227,7 @@ function loadPlane(id) {
       else if (nm === 'Aileron_L') rig.ailL = n;
       else if (nm === 'Aileron_R') rig.ailR = n;
       else if (nm === 'Flap_L' || nm === 'Flap_R') rig.flaps.push(n);
+      else if (nm === 'Prop_Group') rig.prop = n;
       else if (nm === 'Airbrake_L' || nm === 'Airbrake_R') {
         n.userData.baseY = n.position.y;
         const mid = def.wing.spoiler ? 0.5 * (def.wing.spoiler.y0 + def.wing.spoiler.y1) : half * 0.4;
@@ -228,35 +244,44 @@ function loadPlane(id) {
           clearcoatRoughness: 0.02,
           reflectivity: 1.0,
           transparent: true,
-          opacity: 0.48,
+          opacity: 0.44,
           depthWrite: false,
           side: THREE.DoubleSide,
         });
         n.castShadow = false;
       }
     });
+    const restY = def.gear && def.gear.rest ? def.gear.rest : 0.68;
+    floor.position.y = -restY;
+    grid.position.y = -restY + 0.01;
+    if (def.gear && def.gear.restPitch) model.rotation.x = def.gear.restPitch;
     scene.add(model);
     curModel = model;
     curRig = rig;
-    radius = Math.max(12, def.wing.span * 0.86);
+    radius = Math.max(10.5, def.wing.span * 0.88);
     applyControls();
+    window.hangarReady = true;
   });
 }
 
 function applyControls() {
   const af = Number($('sAf').value);
+  const flap = Number($('sFlap').value);
   const ail = Number($('sAil').value);
   const elev = Number($('sElev').value);
   const rud = Number($('sRud').value);
   const g = Number($('sG').value);
-  $('vAf').textContent = `${Math.round(af * 100)}%`;
+  const powered = !!(curDef && curDef.engine);
+  $('vAf').textContent = powered ? `${Math.round(af * (curDef.engine.rpmMax || 2700))} rpm` : `${Math.round(af * 100)}%`;
+  const maxFlap = curDef && curDef.wing.flap ? curDef.wing.flap.max : 30;
+  $('vFlap').textContent = `${Math.round(flap * maxFlap)}°`;
   $('vAil').textContent = `${Math.round(ail * 24)}°`;
   $('vElev').textContent = `${Math.round(elev * 22)}°`;
   $('vRud').textContent = `${Math.round(rud * 28)}°`;
   $('vG').textContent = `${g.toFixed(1)} G`;
   if (!curRig || !curDef) return;
   const half = curDef.wing.span / 2;
-  const flex = (g - 1) * 0.24;
+  const flex = (g - 1) * (powered ? 0.07 : 0.24);
   if (curRig.wingPos) {
     const wp = curRig.wingPos, wb = curRig.wingBaseY, inv = 1 / (half * half);
     for (let i = 0; i < wp.count; i++) {
@@ -267,30 +292,34 @@ function applyControls() {
   }
   for (const wl of curRig.winglets) wl.position.y = wl.userData.baseY + flex;
   for (const ab of curRig.airbrakes) ab.position.y = ab.userData.baseY + flex * (ab.userData.spanFrac || 0) + af * 0.082;
+  for (const fl of curRig.flaps) fl.rotation.x = flap * (maxFlap * Math.PI / 180);
   if (curRig.ailR) curRig.ailR.rotation.x = -ail * 0.42;
   if (curRig.ailL) curRig.ailL.rotation.x = ail * 0.42;
   if (curRig.elev) curRig.elev.rotation.x = elev * 0.38;
   if (curRig.rudder) curRig.rudder.rotation.y = -rud * 0.48;
 }
 
-for (const id of ['sAf', 'sAil', 'sElev', 'sRud', 'sG']) $(id).addEventListener('input', applyControls);
+for (const id of ['sAf', 'sFlap', 'sAil', 'sElev', 'sRud', 'sG']) $(id).addEventListener('input', applyControls);
 $('spinBtn').onclick = () => { autoSpin = !autoSpin; $('spinBtn').textContent = `Auto-Spin: ${autoSpin ? 'On' : 'Off'}`; };
 $('resetBtn').onclick = () => {
-  $('sAf').value = 0; $('sAil').value = 0; $('sElev').value = 0; $('sRud').value = 0; $('sG').value = 1;
+  $('sAf').value = curDef && curDef.engine ? 0.45 : 0; $('sFlap').value = 0; $('sAil').value = 0; $('sElev').value = 0; $('sRud').value = 0; $('sG').value = 1;
   applyControls();
 };
 
-const listEl = $('fleetList');
-for (const a of Object.values(ALL_PLANES)) {
-  const b = document.createElement('button');
-  b.type = 'button';
-  b.className = 'plane-btn';
-  b.dataset.id = a.id;
-  const badge = a.polar ? `${a.polar.ldMax}:1` : 'TUG';
-  b.innerHTML = `<div><strong>${a.name}</strong><small>${a.role || a.power || 'Aerotow Tug'}</small></div><span class="badge">${badge}</span>`;
-  b.onclick = () => loadPlane(a.id);
-  listEl.appendChild(b);
-}
+const addCards = (container, group) => {
+  for (const a of Object.values(group)) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'plane-btn';
+    b.dataset.id = a.id;
+    const badge = a.polar ? `${a.polar.ldMax}:1` : (a.power || 'GA');
+    b.innerHTML = `<div><strong>${a.name}</strong><small>${a.role || ''}</small></div><span class="badge">${badge}</span>`;
+    b.onclick = () => loadPlane(a.id);
+    container.appendChild(b);
+  }
+};
+addCards($('gaList'), SMALL_AIRCRAFT);
+addCards($('fleetList'), SAILPLANES);
 
 canvas.addEventListener('pointerdown', (e) => { dragging = true; autoSpin = false; $('spinBtn').textContent = 'Auto-Spin: Off'; canvas.setPointerCapture(e.pointerId); });
 canvas.addEventListener('pointerup', () => { dragging = false; });
@@ -310,7 +339,8 @@ function resize() {
 window.addEventListener('resize', resize);
 resize();
 
-loadPlane('ask21');
+const qPlane = new URLSearchParams(location.search).get('plane');
+loadPlane(qPlane && ALL_PLANES[qPlane] ? qPlane : 'c172s');
 
 let last = performance.now();
 function loop(now) {
@@ -318,6 +348,10 @@ function loop(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   if (autoSpin) yaw += dt * 0.25;
+  if (curRig && curRig.prop && curDef && curDef.engine) {
+    const rpm = Number($('sAf').value) * (curDef.engine.rpmMax || 2700);
+    curRig.prop.rotation.z += (rpm * Math.PI * 2 / 60) * dt;
+  }
   camera.position.set(Math.sin(yaw) * Math.cos(pitch) * radius, Math.sin(pitch) * radius + 0.6, Math.cos(yaw) * Math.cos(pitch) * radius);
   camera.lookAt(0, 0.2, 0);
   renderer.render(scene, camera);

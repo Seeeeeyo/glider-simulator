@@ -10,14 +10,34 @@ import { GlassRain } from './glass-rain.js';
 const gltfLoader = new GLTFLoader();
 
 const LIVERY_REG = {
-  ask21:   { reg: 'HB-3421', comp: '21' },
-  discus2: { reg: 'D-8194',  comp: 'D2' },
-  ventus2: { reg: 'F-CJLA',  comp: 'V2' },
-  asg29:   { reg: 'OE-5620', comp: '29' },
-  arcus:   { reg: 'HB-2907', comp: 'AR' },
-  js1:     { reg: 'ZS-JS1',  comp: 'J1' },
-  fox:     { reg: 'SP-FOX',  comp: 'FX' },
-  dr400:   { reg: 'F-GDRT',  comp: 'TUG' },
+  ask21:    { reg: 'HB-3421', comp: '21' },
+  discus2:  { reg: 'D-8194',  comp: 'D2' },
+  ventus2:  { reg: 'F-CJLA',  comp: 'V2' },
+  asg29:    { reg: 'OE-5620', comp: '29' },
+  arcus:    { reg: 'HB-2907', comp: 'AR' },
+  js1:      { reg: 'ZS-JS1',  comp: 'J1' },
+  fox:      { reg: 'SP-FOX',  comp: 'FX' },
+  c172s:    { reg: 'N172SP',  comp: '' },
+  sr22:     { reg: 'N224SR',  comp: '' },
+  da40:     { reg: 'OE-KDA',  comp: '' },
+  pa28:     { reg: 'N281PA',  comp: '' },
+  c182t:    { reg: 'N182SK',  comp: '' },
+  c152:     { reg: 'N152CS',  comp: '' },
+  j3:       { reg: 'NC35920', comp: '' },
+  dr400:    { reg: 'F-GDRT',  comp: '' },
+  extra300: { reg: 'D-EXLH',  comp: '' },
+};
+
+const GA_EYE_POS = {
+  c172s:    [0, 0.54, -0.34],
+  c182t:    [0, 0.56, -0.38],
+  c152:     [0, 0.48, -0.30],
+  sr22:     [0, 0.48, -0.42],
+  da40:     [0, 0.44, -0.45],
+  pa28:     [0, 0.46, -0.34],
+  dr400:    [0, 0.44, -0.42],
+  j3:       [0, 0.46, -0.22],
+  extra300: [0, 0.40, -0.15],
 };
 
 function makeTailDecal(reg, comp) {
@@ -468,7 +488,7 @@ export function buildAircraft(def = C172S) {
         model, wingPos: null, wingBaseY: null, winglets: [],
         ailL: null, ailR: null, flaps: [], airbrakes: [],
         elev: null, rudder: null, gear: null, wheels: [], canopyGlass: null,
-        pilot: null, coaming: null, prop: null,
+        pilot: null, coaming: null, prop: null, propBlades: [], propDisc: null,
       };
       const glbExt = [];
       model.traverse((node) => {
@@ -499,25 +519,43 @@ export function buildAircraft(def = C172S) {
         else if (nm === 'Pilot_Figure') rig.pilot = node;
         else if (nm === 'Cockpit_Coaming') rig.coaming = node;
         else if (nm === 'Prop_Group') rig.prop = node;
+        else if (nm.startsWith('Prop_Blade') || nm.startsWith('Prop_Tip')) rig.propBlades.push(node);
         else if (nm === 'Canopy_Glass' && node.isMesh && node.material) {
           node.material = new THREE.MeshPhysicalMaterial({
-            color: 0x162b3e,
-            roughness: 0.04,
-            metalness: 0.15,
+            color: 0x0f2032,
+            roughness: 0.05,
+            metalness: 0.16,
             clearcoat: 1.0,
             clearcoatRoughness: 0.02,
             reflectivity: 1.0,
             transparent: true,
-            opacity: 0.42,
+            opacity: 0.52,
             depthWrite: false,
             side: THREE.DoubleSide,
           });
           node.castShadow = false;
           rig.canopyGlass = node;
-        } else if (nm === 'Fuselage' || nm === 'Nose_Accent' || nm === 'Canopy_Frame') {
+        } else if (nm === 'Fuselage' || nm === 'Nose_Accent' || nm === 'Canopy_Frame' || nm.startsWith('Cowl_Inlet')) {
           glbExt.push(node);
         }
       });
+      // Attach translucent radial Propeller Blur Disc to spinning GLB propeller hub
+      if (rig.prop && def.prop) {
+        for (const bm of rig.propBlades) {
+          if (bm.material) {
+            bm.material = bm.material.clone();
+            bm.material.transparent = true;
+          }
+        }
+        const pDisc = new THREE.Mesh(
+          new THREE.CircleGeometry(def.prop.D * 0.5, 48),
+          new THREE.MeshBasicMaterial({ map: discTexture(), transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }),
+        );
+        pDisc.position.z = -0.02;
+        pDisc.renderOrder = 20;
+        rig.prop.add(pDisc);
+        rig.propDisc = pDisc;
+      }
       // Add competition ID & registration decals on both sides of the vertical fin for sailplanes
       if (!def.engine && def.fin) {
         const info = LIVERY_REG[def.id];
@@ -550,9 +588,24 @@ export function buildAircraft(def = C172S) {
     // Align pilot eye & 3D instrument pedestal snugly inside the sculpted GLB bubble canopy
     const twoSeat = !def.cockpit || !def.cockpit.singleSeat;
     eyePos.set(0, twoSeat ? 0.43 : 0.36, twoSeat ? -1.16 : -0.82);
+  } else if (def.engine && GA_EYE_POS[def.id]) {
+    eyePos.set(...GA_EYE_POS[def.id]);
   }
   return {
     group, parts, lights, glass, rainGlass, lining, exterior, eye: eyePos,
+    get glbLoaded() { return !!glbRig; },
+    setInsideView(inCockpit, canopyOnly) {
+      const hideShell = canopyOnly || (inCockpit && !!def.engine);
+      for (const m of exterior) m.visible = !hideShell;
+      lining.visible = inCockpit && !canopyOnly && !glbRig;
+      if (glbRig) {
+        if (glbRig.pilot) glbRig.pilot.visible = !inCockpit;
+        if (glbRig.coaming) glbRig.coaming.visible = !inCockpit;
+        if (glbRig.canopyGlass && glbRig.canopyGlass.material) {
+          glbRig.canopyGlass.material.opacity = inCockpit ? 0.04 : 0.52;
+        }
+      }
+    },
     // o: flight model outputs; ctl: controls; night 0..1; light: how brightly the scene is lit
     update(o, ctl, dt, time, night, light = 1, gearPos = 1) {
       // Physically-driven fiberglass wing flex under G-load (parabolic cantilever bend)
@@ -620,7 +673,18 @@ export function buildAircraft(def = C172S) {
           glbRig.gear.scale.y = 0.3 + 0.7 * gearPos;
         }
         for (const w of glbRig.wheels) w.rotation.x -= roll;
-        if (glbRig.prop) glbRig.prop.rotation.z = -spin;
+        if (glbRig.prop) {
+          glbRig.prop.rotation.z = -spin;
+          const blur = THREE.MathUtils.smoothstep(o.rpm || 0, 320, 950);
+          for (const bm of glbRig.propBlades) {
+            bm.visible = blur < 0.96;
+            if (bm.material) bm.material.opacity = 1 - blur;
+          }
+          if (glbRig.propDisc) {
+            glbRig.propDisc.material.opacity = blur * 0.88;
+            glbRig.propDisc.material.color.setScalar(Math.min(1, Math.max(0.25, light)));
+          }
+        }
         const inCockpitView = glass.material.opacity < 0.12;
         if (glbRig.pilot) glbRig.pilot.visible = !inCockpitView;
         if (glbRig.coaming) glbRig.coaming.visible = !inCockpitView;

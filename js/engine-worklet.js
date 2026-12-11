@@ -18,6 +18,7 @@ class FlightSound extends AudioWorkletProcessor {
     this.p = {
       rpm: 0, load: 0, firing: 0, speed: 0, interior: 1, roll: 0, stall: 0, flap: 0,
       rain: 0, starter: 0, doppler: 1, turb: 0, distance: 1, scrape: 0,
+      cylinders: 4, blades: 2,
       spoiler: 0, te: 0, varioOn: 1, stfMode: 0, stfErr: 0, circling: 0, slip: 0, gStress: 0, flarm: 0,
     };
     this.s = { ...this.p };
@@ -27,7 +28,7 @@ class FlightSound extends AudioWorkletProcessor {
       else Object.assign(this.p, e.data);
     };
     this.crank = 0; this.cyl = 0; this.exc = 0;
-    this.cylAmp = [1.0, 0.84, 0.95, 0.78];
+    this.cylAmp = [1.0, 0.84, 0.95, 0.78, 0.91, 0.86];
     this.r1 = new SVF(); this.r2 = new SVF(); this.r3 = new SVF(); this.mech = new SVF();
     this.windL = new SVF(); this.windR = new SVF(); this.brkF = new SVF();
     this.rumble = new SVF(); this.gnd = new SVF(); this.chirpF = new SVF(); this.latchF = new SVF();
@@ -90,23 +91,30 @@ class FlightSound extends AudioWorkletProcessor {
     for (let i = 0; i < n; i++) {
       const rpm = rpm0 + (s.rpm - rpm0) * (i / n);
       const w1 = Math.random() * 2 - 1, w2 = Math.random() * 2 - 1;
-      // ---- engine (for towplane / powered aircraft)
+      // ---- engine (4- or 6-cylinder horizontally-opposed piston & 2/3-blade prop)
       let core = 0;
+      const nCyl = s.cylinders >= 5 ? 6 : 4;
+      const pulsesPerRev = nCyl * 0.5;
+      const nBlades = s.blades >= 2.5 ? 3 : 2;
       if (rpm > 5) {
-        const before = Math.floor(this.crank * 2);
+        const before = Math.floor(this.crank * pulsesPerRev);
         this.crank += (rpm / 60 / sr) * s.doppler;
-        if (Math.floor(this.crank * 2) !== before) {
-          this.cyl = (this.cyl + 1) & 3;
+        if (Math.floor(this.crank * pulsesPerRev) !== before) {
+          this.cyl = (this.cyl + 1) % nCyl;
           this.exc += this.cylAmp[this.cyl] * fire * (0.9 + 0.2 * Math.random());
         }
         if (this.crank > 1024) this.crank -= 1024;
         this.exc *= pulseDecay;
         const e = this.exc;
         const eng = (this.r1.run(e, f1, 0.35) * 0.95 + this.r2.run(e, f2, 0.28) * 0.55 + this.r3.run(e, f3, 0.4) * 0.28) * engGain;
-        const bp = this.crank * 2 * TWO_PI;
+        const bp = this.crank * nBlades * TWO_PI;
         const prop = Math.sin(bp + beta * Math.sin(bp)) * propAmp * (1 + 0.08 * Math.sin(this.crank * Math.PI));
         const mech = this.mech.run(w1, fm, 0.9) * 0.035 * rpmN;
         core = eng * 0.42 + prop + mech;
+      }
+      if (s.starter > 0.2) {
+        this.startPh = (this.startPh + (195 + 0.14 * rpm) / sr) % 1;
+        core += (Math.sin(this.startPh * TWO_PI) * 0.65 + Math.sin(this.startPh * TWO_PI * 3) * 0.35) * 0.09 * s.starter;
       }
       // ---- airflow & Schempp-Hirth airbrake roar
       this.slow += (w2 - this.slow) * 0.0008;

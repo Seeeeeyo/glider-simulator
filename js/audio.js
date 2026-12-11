@@ -28,7 +28,10 @@ export class Sound {
     return this.varioMode;
   }
   update(params) {
-    if (this.ready) this.node.port.postMessage({ ...params, varioOn: this.varioOn ? 1 : 0, stfMode: this.varioMode === 'stf' ? 1 : 0 });
+    if (this.ready) {
+      const allowVario = this.varioOn && !params.suppressVario;
+      this.node.port.postMessage({ ...params, varioOn: allowVario ? 1 : 0, stfMode: this.varioMode === 'stf' ? 1 : 0 });
+    }
   }
   touch(strength) { if (this.ready) this.node.port.postMessage({ touch: strength }); }
   clunk(strength = 1) { if (this.ready) this.node.port.postMessage({ clunk: strength }); }

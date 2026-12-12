@@ -236,7 +236,9 @@ export class AirspaceMap {
 
     // Tile cache (LRU)
     this.tiles = new Map();
-    this.maxTiles = 160;
+    this.maxTiles = 512;
+    this._zoomSettleUntil = 0;
+    this._warmedLayers = new Set();
 
     // Trail history in WGS-84
     this.selfTrail = [];
@@ -379,6 +381,7 @@ export class AirspaceMap {
       this.centerLon = ll.lon;
     }
     this.zoom = newZ;
+    this._zoomSettleUntil = (typeof performance !== 'undefined' ? performance.now() : Date.now()) + 85;
   }
 
   zoomStep(deltaZ) {
@@ -390,7 +393,19 @@ export class AirspaceMap {
     if (!MAP_LAYERS[id]) return;
     this.layerId = id;
     try { localStorage.setItem('glider.mapLayer', id); } catch {}
+    this._warmWorldBase(MAP_LAYERS[id]);
     this._syncDomUi();
+  }
+
+  _warmWorldBase(layer) {
+    if (!layer || typeof Image === 'undefined' || this._warmedLayers.has(layer.id)) return;
+    this._warmedLayers.add(layer.id);
+    // Pre-cache the 16 z=2 global base tiles so zooming out anywhere on Earth never flashes black
+    for (let y = 0; y < 4; y++) {
+      for (let x = 0; x < 4; x++) {
+        this._getTile(layer.id, layer.url, 2, x, y, true);
+      }
+    }
   }
 
   setOpen(open, opts = {}) {
@@ -399,6 +414,9 @@ export class AirspaceMap {
     if (this.el) {
       this.el.hidden = !this.open;
       this.el.classList.toggle('mini', this.mini);
+    }
+    if (this.open) {
+      this._warmWorldBase(MAP_LAYERS[this.layerId] || MAP_LAYERS.dark);
     }
     if (this.open && opts.fitAll) {
       this.fitAll();
@@ -536,27 +554,81 @@ export class AirspaceMap {
     }
   }
 
-  _getTile(keyPrefix, urlTemplate, z, x, y) {
+  _peekTile(keyPrefix, z, x, y) {
+    return this.tiles.get(`${keyPrefix}/${z}/${x}/${y}`) || null;
+  }
+
+  _getTile(keyPrefix, urlTemplate, z, x, y, pinned = false) {
     const key = `${keyPrefix}/${z}/${x}/${y}`;
     let entry = this.tiles.get(key);
     if (entry) {
+      if (pinned) entry.pinned = true;
       // Refresh LRU order
       this.tiles.delete(key);
       this.tiles.set(key, entry);
       return entry;
     }
     const img = new Image();
-    img.crossOrigin = 'anonymous';
-    entry = { img, loaded: false, failed: false };
+    img.decoding = 'async';
+    entry = { img, loaded: false, failed: false, pinned: pinned || z <= 2 };
     img.onload = () => { entry.loaded = true; };
     img.onerror = () => { entry.failed = true; };
     img.src = urlTemplate.replace('{z}', z).replace('{x}', x).replace('{y}', y);
     this.tiles.set(key, entry);
     if (this.tiles.size > this.maxTiles) {
-      const oldest = this.tiles.keys().next().value;
-      this.tiles.delete(oldest);
+      for (const [k, v] of this.tiles) {
+        if (!v.pinned) {
+          this.tiles.delete(k);
+          break;
+        }
+      }
     }
     return entry;
+  }
+
+  _drawTileWithFallback(ctx, keyPrefix, urlTemplate, z, x, y, sx, sy, tilePx, maxZoom, allowFetch) {
+    const entry = allowFetch
+      ? this._getTile(keyPrefix, urlTemplate, z, x, y)
+      : this._peekTile(keyPrefix, z, x, y);
+    if (entry && entry.loaded) {
+      ctx.drawImage(entry.img, sx, sy, tilePx + 0.6, tilePx + 0.6);
+      return true;
+    }
+
+    // 1. Parent fallback (scales already-loaded coarser ancestor tile immediately — zero black flash when zooming in or panning)
+    let drewFallback = false;
+    for (let dz = 1; z - dz >= 2; dz++) {
+      const pz = z - dz;
+      const parent = this._peekTile(keyPrefix, pz, x >> dz, y >> dz);
+      if (parent && parent.loaded) {
+        const scale = 1 << dz;
+        const iw = parent.img.naturalWidth || 256;
+        const ih = parent.img.naturalHeight || 256;
+        const sw = iw / scale;
+        const sh = ih / scale;
+        const subX = (x & (scale - 1)) * sw;
+        const subY = (y & (scale - 1)) * sh;
+        ctx.drawImage(parent.img, subX, subY, sw, sh, sx, sy, tilePx + 0.6, tilePx + 0.6);
+        drewFallback = true;
+        break;
+      }
+    }
+
+    // 2. Child fallback (draws already-loaded finer tiles on top — zero black flash when unzooming / zooming out)
+    for (let dz = 1; dz <= 2 && z + dz <= maxZoom; dz++) {
+      const span = 1 << dz;
+      const subPx = tilePx / span;
+      for (let oy = 0; oy < span; oy++) {
+        for (let ox = 0; ox < span; ox++) {
+          const child = this._peekTile(keyPrefix, z + dz, (x << dz) + ox, (y << dz) + oy);
+          if (child && child.loaded) {
+            ctx.drawImage(child.img, sx + ox * subPx, sy + oy * subPx, subPx + 0.5, subPx + 0.5);
+            drewFallback = true;
+          }
+        }
+      }
+    }
+    return drewFallback;
   }
 
   _project(lat, lon, cm, worldPx, w, h) {
@@ -602,21 +674,36 @@ export class AirspaceMap {
     const minTy = Math.max(0, Math.floor((cm.y * worldPx - h * 0.5) / tilePx) - 1);
     const maxTy = Math.min(tileCount - 1, Math.floor((cm.y * worldPx + h * 0.5) / tilePx) + 1);
 
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const allowFetch = nowMs >= this._zoomSettleUntil;
+    const midTx = cm.x * tileCount - 0.5;
+    const midTy = cm.y * tileCount - 0.5;
+
+    // Pre-fetch coarse regional parent so lateral panning also has an instant fallback
+    if (allowFetch && zInt >= 5) {
+      const pz = Math.max(2, zInt - 3);
+      const pCount = 1 << pz;
+      const pcx = ((Math.floor(cm.x * pCount) % pCount) + pCount) % pCount;
+      const pcy = clamp(Math.floor(cm.y * pCount), 0, pCount - 1);
+      this._getTile(layer.id, layer.url, pz, pcx, pcy);
+    }
+
+    // Request & draw center tiles first so the area around your aircraft resolves immediately
+    const visibleTiles = [];
     for (let ty = minTy; ty <= maxTy; ty++) {
       for (let tx = minTx; tx <= maxTx; tx++) {
-        const wrapX = ((tx % tileCount) + tileCount) % tileCount;
-        const entry = this._getTile(layer.id, layer.url, zInt, wrapX, ty);
-        const sx = w * 0.5 + (tx - cm.x * tileCount) * tilePx;
-        const sy = h * 0.5 + (ty - cm.y * tileCount) * tilePx;
-        if (entry.loaded) {
-          ctx.drawImage(entry.img, sx, sy, tilePx + 0.6, tilePx + 0.6);
-        }
-        if (layer.overlayUrl) {
-          const ov = this._getTile(`${layer.id}-ref`, layer.overlayUrl, zInt, wrapX, ty);
-          if (ov.loaded) {
-            ctx.drawImage(ov.img, sx, sy, tilePx + 0.6, tilePx + 0.6);
-          }
-        }
+        visibleTiles.push({ tx, ty, d2: (tx - midTx) ** 2 + (ty - midTy) ** 2 });
+      }
+    }
+    visibleTiles.sort((a, b) => a.d2 - b.d2);
+
+    for (const { tx, ty } of visibleTiles) {
+      const wrapX = ((tx % tileCount) + tileCount) % tileCount;
+      const sx = w * 0.5 + (tx - cm.x * tileCount) * tilePx;
+      const sy = h * 0.5 + (ty - cm.y * tileCount) * tilePx;
+      this._drawTileWithFallback(ctx, layer.id, layer.url, zInt, wrapX, ty, sx, sy, tilePx, layer.maxZoom, allowFetch);
+      if (layer.overlayUrl) {
+        this._drawTileWithFallback(ctx, `${layer.id}-ref`, layer.overlayUrl, zInt, wrapX, ty, sx, sy, tilePx, layer.maxZoom, allowFetch);
       }
     }
 

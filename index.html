@@ -78,21 +78,22 @@
       </div>
 
       <div class="row">
-        <span class="row-label">Sun &amp; Map</span>
-        <div class="seg-pair">
-          <div class="seg" id="timeSeg" data-key="time">
-            <button type="button" data-v="noon" class="on">Midday</button>
-            <button type="button" data-v="now">Live Time</button>
-            <button type="button" data-v="dawn">Morning</button>
-            <button type="button" data-v="dusk">Evening</button>
-          </div>
-          <span class="sep">·</span>
-          <div class="seg" id="imgSeg" data-key="imagery">
-            <button type="button" data-v="google3d">Google Earth 3D</button>
-            <button type="button" data-v="esri" class="on">Satellite HD</button>
-            <button type="button" data-v="sentinel">Sentinel-2</button>
-            <button type="button" data-v="topo">Topo</button>
-          </div>
+        <span class="row-label">Sun</span>
+        <div class="seg" id="timeSeg" data-key="time">
+          <button type="button" data-v="noon" class="on">Midday</button>
+          <button type="button" data-v="now">Live Time</button>
+          <button type="button" data-v="dawn">Morning</button>
+          <button type="button" data-v="dusk">Evening</button>
+        </div>
+      </div>
+
+      <div class="row">
+        <span class="row-label">World</span>
+        <div class="seg" id="imgSeg" data-key="imagery">
+          <button type="button" data-v="google3d">Google Earth 3D</button>
+          <button type="button" data-v="esri" class="on">Satellite HD</button>
+          <button type="button" data-v="sentinel">Sentinel-2</button>
+          <button type="button" data-v="topo">Topo</button>
         </div>
       </div>
     </div>
@@ -101,10 +102,12 @@
 
     <div class="launch-actions">
       <button id="fly" type="button">Launch Flight</button>
-      <button id="menuMpBtn" class="ghost-btn live-on" type="button" title="Join global multiplayer sky, private rooms, player aerotow &amp; Unicom radio">● Online Sky</button>
-      <button id="liveRealBtn" class="ghost-btn" type="button" title="Use real-time weather, winds aloft, thermals &amp; local sun at this location">● Live Reality</button>
-      <a class="ghost-btn" href="planes/" style="text-decoration:none">3D Hangar</a>
-      <button id="menuHwBtn" class="ghost-btn" type="button">Controls &amp; iPad</button>
+      <div class="launch-sub-actions">
+        <button id="menuMpBtn" class="ghost-btn has-dot live-on" type="button" title="Join global multiplayer sky, private rooms, player aerotow &amp; Unicom radio">Online Sky</button>
+        <button id="liveRealBtn" class="ghost-btn has-dot" type="button" title="Use real-time weather, winds aloft, thermals &amp; local sun at this location">Live Reality</button>
+        <a class="ghost-btn" href="planes/">3D Hangar</a>
+        <button id="menuHwBtn" class="ghost-btn" type="button">Controls &amp; iPad</button>
+      </div>
     </div>
   </div>
 </section>
@@ -126,7 +129,7 @@
 
 <div id="flightBar" hidden>
   <button id="towBtn" class="pill-accent" type="button" hidden>Release Tow</button>
-  <button id="mpBtn" class="pill-online" type="button" title="Multiplayer lobby, live sky roster, player aerotow &amp; Unicom 122.80 chat (/)">● Online: 1</button>
+  <button id="mpBtn" class="pill-online has-dot" type="button" title="Multiplayer lobby, live sky roster, player aerotow &amp; Unicom 122.80 chat (/)">Online: 1</button>
   <button id="smokeBtn" type="button" title="Toggle wingtip / aerobatic smoke trail (O)">Smoke: Off</button>
   <button id="autoBtn" type="button" title="Toggle hands-free scenic Auto-Flight (Z)">Auto-Flight: Off</button>
   <button id="xcBtn" type="button" title="Toggle 30 km XC FAI Triangle racing task (X)">XC Task: Off</button>

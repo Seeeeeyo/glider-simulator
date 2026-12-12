@@ -6,85 +6,127 @@
 <title>3D Aircraft Hangar — Cayley Glider</title>
 <style>
   :root {
-    --bg: #0c1017;
-    --card: rgba(14, 19, 28, 0.80);
+    --bg: #0b0e13;
+    --card: rgba(12, 16, 23, 0.86);
     --ink: #f5f3ec;
-    --dim: #a9adb5;
-    --line: rgba(245, 243, 236, 0.14);
+    --dim: #b8b6ae;
+    --line: rgba(245, 243, 236, 0.18);
     --accent: #ff5b1f;
   }
   * { box-sizing: border-box; margin: 0; }
+  ::selection { background: var(--accent); color: #0b0e13; }
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: rgba(245, 243, 236, 0.04); }
+  ::-webkit-scrollbar-thumb { background: rgba(245, 243, 236, 0.25); border-radius: 3px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+
   html, body {
     height: 100%; overflow: hidden; background: var(--bg); color: var(--ink);
     font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
     -webkit-font-smoothing: antialiased;
   }
-  canvas#stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+  canvas#stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
   canvas#stage:active { cursor: grabbing; }
 
   .topbar {
-    position: fixed; top: 20px; left: 24px; right: 24px; z-index: 4;
-    display: flex; justify-content: space-between; align-items: center; pointer-events: none;
+    position: fixed; top: 18px; left: 24px; right: 24px; z-index: 4;
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; pointer-events: none;
   }
   .topbar > * { pointer-events: auto; }
-  .title-wrap h1 { font-size: 1.5rem; font-weight: 800; letter-spacing: -0.03em; text-transform: uppercase; }
-  .title-wrap p { font-size: 0.82rem; color: var(--dim); margin-top: 2px; }
+  .title-wrap { min-width: 0; text-shadow: 0 3px 18px rgba(11, 14, 19, 0.72); }
+  .title-wrap h1 { font-size: clamp(1.12rem, 2.2vw, 1.65rem); font-weight: 800; letter-spacing: -0.03em; text-transform: uppercase; }
+  .title-wrap p { font-size: 0.82rem; color: var(--dim); margin-top: 3px; max-width: 68ch; }
   .back-btn {
-    padding: 10px 18px; border-radius: 10px; font-size: 0.84rem; font-weight: 700;
+    flex-shrink: 0; white-space: nowrap;
+    padding: 10px 18px; border-radius: 8px; font-size: 0.84rem; font-weight: 800;
     background: var(--accent); color: #0b0e13; text-decoration: none;
-    box-shadow: 0 8px 22px rgba(255, 91, 31, 0.35);
+    transition: background 0.14s ease, transform 0.14s ease;
   }
-  .back-btn:hover { background: #ff713d; }
+  .back-btn:hover { background: #ff713d; transform: translateY(-1px); }
 
   .sidebar {
-    position: fixed; left: 24px; bottom: 24px; z-index: 4;
-    width: min(330px, 44vw); max-height: calc(100vh - 110px); overflow-y: auto;
-    padding: 16px; border-radius: 16px;
-    background: var(--card); backdrop-filter: blur(20px);
-    border: 1px solid var(--line); box-shadow: 0 18px 46px rgba(0,0,0,0.45);
+    position: fixed; left: 24px; top: 84px; bottom: 24px; z-index: 4;
+    width: min(340px, 38vw); overflow-y: auto; overscroll-behavior: contain;
+    padding: 14px 16px; border-radius: 14px;
+    background: var(--card); backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
+    border: 1px solid var(--line);
     display: flex; flex-direction: column; gap: 8px;
   }
-  .sec-title { font-size: 0.70rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); margin-bottom: 2px; }
+  .sec-title {
+    font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em;
+    text-transform: uppercase; color: var(--dim); padding-top: 4px;
+  }
+  .sidebar .sec-title:first-child { padding-top: 0; }
+  .plane-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
+  .plane-list:last-child { margin-bottom: 0; }
   .plane-btn {
-    width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid transparent;
+    width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid transparent;
     background: rgba(245, 243, 236, 0.04); color: var(--ink); text-align: left; cursor: pointer;
-    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    display: flex; justify-content: space-between; align-items: center; gap: 10px; min-width: 0;
     transition: background 0.14s ease, border-color 0.14s ease;
   }
+  .plane-btn > div { min-width: 0; flex: 1; }
   .plane-btn:hover { background: rgba(245, 243, 236, 0.10); }
   .plane-btn.on { background: rgba(255, 91, 31, 0.18); border-color: var(--accent); }
-  .plane-btn strong { font-size: 0.90rem; font-weight: 700; display: block; }
-  .plane-btn small { font-size: 0.74rem; color: var(--dim); }
+  .plane-btn strong { font-size: 0.88rem; font-weight: 700; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .plane-btn small { font-size: 0.74rem; color: var(--dim); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .badge {
-    font-size: 0.72rem; font-weight: 700; color: var(--accent);
-    background: rgba(255, 91, 31, 0.14); padding: 3px 7px; border-radius: 999px; white-space: nowrap;
+    flex-shrink: 0; font-size: 0.72rem; font-weight: 700; color: var(--accent);
+    background: rgba(255, 91, 31, 0.14); padding: 3px 8px; border-radius: 999px;
+    white-space: nowrap; font-variant-numeric: tabular-nums;
   }
 
   .inspector {
-    position: fixed; right: 24px; bottom: 24px; z-index: 4;
-    width: min(310px, 42vw); padding: 16px 18px; border-radius: 16px;
-    background: var(--card); backdrop-filter: blur(20px);
-    border: 1px solid var(--line); box-shadow: 0 18px 46px rgba(0,0,0,0.45);
+    position: fixed; right: 24px; bottom: 24px; max-height: calc(100dvh - 108px); overflow-y: auto; z-index: 4;
+    width: min(326px, 38vw); padding: 16px 18px; border-radius: 14px;
+    background: var(--card); backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
+    border: 1px solid var(--line);
     display: flex; flex-direction: column; gap: 10px;
   }
   .spec-grid {
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
     padding-bottom: 10px; border-bottom: 1px solid var(--line);
   }
-  .spec-box { background: rgba(245,243,236,0.04); padding: 7px 8px; border-radius: 8px; }
-  .spec-box span { font-size: 0.65rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--dim); display: block; }
-  .spec-box b { font-size: 0.92rem; font-weight: 700; }
+  .spec-box { background: rgba(245, 243, 236, 0.04); padding: 7px 8px; border-radius: 8px; min-width: 0; }
+  .spec-box span { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--dim); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .spec-box b { font-size: 0.90rem; font-weight: 700; font-variant-numeric: tabular-nums; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
 
-  .ctrl-row { display: flex; flex-direction: column; gap: 3px; font-size: 0.78rem; }
-  .ctrl-head { display: flex; justify-content: space-between; color: var(--dim); }
-  .ctrl-head b { color: var(--ink); font-variant-numeric: tabular-nums; }
+  .ctrl-sliders { display: flex; flex-direction: column; gap: 9px; }
+  .ctrl-row { display: flex; flex-direction: column; gap: 3px; font-size: 0.78rem; min-width: 0; }
+  .ctrl-row[hidden] { display: none !important; }
+  .ctrl-head { display: flex; justify-content: space-between; gap: 8px; color: var(--dim); }
+  .ctrl-head b { color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
   input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
-  .row-btns { display: flex; gap: 8px; margin-top: 4px; }
+  .row-btns { display: flex; gap: 8px; margin-top: 2px; }
   .mini-btn {
-    flex: 1; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line);
-    background: rgba(245,243,236,0.06); color: var(--ink); font-size: 0.76rem; font-weight: 700; cursor: pointer;
+    flex: 1; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
+    background: rgba(245, 243, 236, 0.06); color: var(--ink); font-size: 0.76rem; font-weight: 700; cursor: pointer; white-space: nowrap;
   }
-  .mini-btn:hover { background: rgba(245,243,236,0.14); }
+  .mini-btn:hover { background: rgba(245, 243, 236, 0.14); }
+
+  /* Mobile & Tablet Portrait: keep upper 3D hangar stage open, dock compact horizontal fleet strip + 2-col controls at bottom */
+  @media (max-width: 860px) {
+    .topbar { top: 12px; left: 12px; right: 12px; align-items: center; gap: 10px; }
+    .title-wrap p { display: none; }
+    .back-btn { padding: 8px 13px; font-size: 0.78rem; }
+
+    .sidebar {
+      top: auto; left: 12px; right: 12px; bottom: 238px; width: auto; max-height: none;
+      flex-direction: row; align-items: center; overflow-x: auto; overflow-y: hidden;
+      padding: 8px 10px; gap: 8px; border-radius: 12px;
+    }
+    .sidebar .sec-title { display: none; }
+    .plane-list { flex-direction: row; gap: 8px; margin-bottom: 0; flex-shrink: 0; }
+    .plane-btn { width: auto; min-width: 196px; padding: 8px 10px; flex-shrink: 0; }
+
+    .inspector {
+      left: 12px; right: 12px; bottom: 12px; width: auto; max-height: 218px;
+      padding: 12px 14px; gap: 8px; border-radius: 12px;
+    }
+    .inspector > .sec-title { display: none; }
+    .spec-grid { padding-bottom: 8px; }
+    .ctrl-sliders { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; }
+  }
 </style>
 </head>
 <body>
@@ -100,11 +142,11 @@
 
 <aside class="sidebar">
   <div class="sec-title">Fighter Jets (5 PBR GLBs)</div>
-  <div id="jetList" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px;"></div>
+  <div id="jetList" class="plane-list"></div>
   <div class="sec-title">Small Powered Aircraft (9 PBR GLBs)</div>
-  <div id="gaList" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px;"></div>
+  <div id="gaList" class="plane-list"></div>
   <div class="sec-title">Sailplane Fleet (7 PBR GLBs)</div>
-  <div id="fleetList" style="display:flex;flex-direction:column;gap:6px;"></div>
+  <div id="fleetList" class="plane-list"></div>
 </aside>
 
 <aside class="inspector">
@@ -114,29 +156,31 @@
     <div class="spec-box"><span id="spMidLbl">Best L/D</span><b id="spLd">34:1</b></div>
     <div class="spec-box"><span id="spEndLbl">Ballast</span><b id="spBal">0 kg</b></div>
   </div>
-  <div class="ctrl-row" id="rowAf">
-    <div class="ctrl-head"><span id="lblAf">AF / Airbrakes</span><b id="vAf">0%</b></div>
-    <input type="range" id="sAf" min="0" max="1" step="0.01" value="0">
-  </div>
-  <div class="ctrl-row" id="rowFlap">
-    <div class="ctrl-head"><span>Wing Flaps</span><b id="vFlap">0°</b></div>
-    <input type="range" id="sFlap" min="0" max="1" step="0.02" value="0">
-  </div>
-  <div class="ctrl-row">
-    <div class="ctrl-head"><span>Ailerons (Roll)</span><b id="vAil">0°</b></div>
-    <input type="range" id="sAil" min="-1" max="1" step="0.02" value="0">
-  </div>
-  <div class="ctrl-row">
-    <div class="ctrl-head"><span>Elevator (Pitch)</span><b id="vElev">0°</b></div>
-    <input type="range" id="sElev" min="-1" max="1" step="0.02" value="0">
-  </div>
-  <div class="ctrl-row">
-    <div class="ctrl-head"><span>Rudder (Yaw)</span><b id="vRud">0°</b></div>
-    <input type="range" id="sRud" min="-1" max="1" step="0.02" value="0">
-  </div>
-  <div class="ctrl-row">
-    <div class="ctrl-head"><span>Wing Flex (G-Load)</span><b id="vG">1.0 G</b></div>
-    <input type="range" id="sG" min="0" max="4" step="0.05" value="1">
+  <div class="ctrl-sliders">
+    <div class="ctrl-row" id="rowAf">
+      <div class="ctrl-head"><span id="lblAf">AF / Airbrakes</span><b id="vAf">0%</b></div>
+      <input type="range" id="sAf" min="0" max="1" step="0.01" value="0">
+    </div>
+    <div class="ctrl-row" id="rowFlap">
+      <div class="ctrl-head"><span>Wing Flaps</span><b id="vFlap">0°</b></div>
+      <input type="range" id="sFlap" min="0" max="1" step="0.02" value="0">
+    </div>
+    <div class="ctrl-row">
+      <div class="ctrl-head"><span>Ailerons (Roll)</span><b id="vAil">0°</b></div>
+      <input type="range" id="sAil" min="-1" max="1" step="0.02" value="0">
+    </div>
+    <div class="ctrl-row">
+      <div class="ctrl-head"><span>Elevator (Pitch)</span><b id="vElev">0°</b></div>
+      <input type="range" id="sElev" min="-1" max="1" step="0.02" value="0">
+    </div>
+    <div class="ctrl-row">
+      <div class="ctrl-head"><span>Rudder (Yaw)</span><b id="vRud">0°</b></div>
+      <input type="range" id="sRud" min="-1" max="1" step="0.02" value="0">
+    </div>
+    <div class="ctrl-row">
+      <div class="ctrl-head"><span>Wing Flex (G-Load)</span><b id="vG">1.0 G</b></div>
+      <input type="range" id="sG" min="0" max="4" step="0.05" value="1">
+    </div>
   </div>
   <div class="row-btns">
     <button id="spinBtn" class="mini-btn" type="button">Auto-Spin: On</button>
@@ -202,7 +246,7 @@ function loadPlane(id) {
   $('selName').textContent = def.name;
   $('spSpan').textContent = `${def.wing.span.toFixed(1)} m`;
   $('spMidLbl').textContent = isJet ? 'Thrust' : (powered ? 'Power' : 'Best L/D');
-  $('spLd').textContent = powered ? (def.power || '180 hp') : `${def.polar.ldMax}:1`;
+  $('spLd').textContent = powered ? ((def.power || '180 hp').split('·')[0].trim()) : `${def.polar.ldMax}:1`;
   $('spEndLbl').textContent = isJet ? 'Max Speed' : (powered ? 'Vno / Cruise' : 'Ballast');
   $('spBal').textContent = isJet ? `Mach ${(def.engine.machMax || 2.0).toFixed(1)}` : (powered ? `${def.limits.vno} kt` : `${(def.mass && def.mass.ballastMax) || 0} kg`);
   $('lblAf').textContent = isJet ? 'Throttle / Afterburner' : (powered ? 'Propeller RPM' : 'AF / Airbrakes');
@@ -346,7 +390,7 @@ const addCards = (container, group) => {
     b.type = 'button';
     b.className = 'plane-btn';
     b.dataset.id = a.id;
-    const badge = a.polar ? `${a.polar.ldMax}:1` : (a.power || 'GA');
+    const badge = a.polar ? `${a.polar.ldMax}:1` : (a.power || 'GA').split('·')[0].trim();
     b.innerHTML = `<div><strong>${a.name}</strong><small>${a.role || ''}</small></div><span class="badge">${badge}</span>`;
     b.onclick = () => loadPlane(a.id);
     container.appendChild(b);
@@ -365,32 +409,36 @@ canvas.addEventListener('pointermove', (e) => {
 });
 canvas.addEventListener('wheel', (e) => { radius = Math.max(5.5, Math.min(30, radius + e.deltaY * 0.01)); e.preventDefault(); }, { passive: false });
 
-function resize() {
-  const w = window.innerWidth, h = window.innerHeight;
-  renderer.setSize(w, h, false);
-  camera.aspect = w / Math.max(1, h);
-  camera.updateProjectionMatrix();
-}
-window.addEventListener('resize', resize);
-resize();
-
-const qPlane = new URLSearchParams(location.search).get('plane');
-loadPlane(qPlane && ALL_PLANES[qPlane] ? qPlane : 'c172s');
-
-let last = performance.now();
-function loop(now) {
-  requestAnimationFrame(loop);
-  const dt = Math.min(0.05, (now - last) / 1000);
-  last = now;
-  if (autoSpin) yaw += dt * 0.25;
-  if (curRig && curRig.prop && curDef && curDef.engine) {
-    const rpm = Number($('sAf').value) * (curDef.engine.rpmMax || 2700);
-    curRig.prop.rotation.z += (rpm * Math.PI * 2 / 60) * dt;
+  let isNarrow = window.innerWidth <= 860;
+  function resize() {
+    const w = window.innerWidth, h = window.innerHeight;
+    isNarrow = w <= 860;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / Math.max(1, h);
+    camera.fov = isNarrow ? 50 : 42;
+    camera.updateProjectionMatrix();
   }
-  camera.position.set(Math.sin(yaw) * Math.cos(pitch) * radius, Math.sin(pitch) * radius + 0.6, Math.cos(yaw) * Math.cos(pitch) * radius);
-  camera.lookAt(0, 0.2, 0);
-  renderer.render(scene, camera);
-}
+  window.addEventListener('resize', resize);
+  resize();
+
+  const qPlane = new URLSearchParams(location.search).get('plane');
+  loadPlane(qPlane && ALL_PLANES[qPlane] ? qPlane : 'c172s');
+
+  let last = performance.now();
+  function loop(now) {
+    requestAnimationFrame(loop);
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    if (autoSpin) yaw += dt * 0.25;
+    if (curRig && curRig.prop && curDef && curDef.engine) {
+      const rpm = Number($('sAf').value) * (curDef.engine.rpmMax || 2700);
+      curRig.prop.rotation.z += (rpm * Math.PI * 2 / 60) * dt;
+    }
+    const rEff = isNarrow ? radius * 1.28 : radius;
+    camera.position.set(Math.sin(yaw) * Math.cos(pitch) * rEff, Math.sin(pitch) * rEff + 0.6, Math.cos(yaw) * Math.cos(pitch) * rEff);
+    camera.lookAt(0, isNarrow ? -2.2 : 0.2, 0);
+    renderer.render(scene, camera);
+  }
 requestAnimationFrame(loop);
 </script>
 </body>

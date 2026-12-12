@@ -271,17 +271,48 @@ function drawKeys(layout = cachedKeyLayout) {
   const list = isJet ? JET_KEYS : (S.def && S.def.engine ? GA_KEYS : GLIDER_KEYS);
   $('keys').innerHTML = list.map(([codes, label, what]) => {
     const l = codes && cachedKeyLayout ? codes.map((c) => (cachedKeyLayout.get(c) || c.replace('Key', '')).toUpperCase()).join('  ') : label;
-    return `<kbd>${l}</kbd><span>${what}</span>`;
+    return `<div class="key-item"><kbd>${l}</kbd><span>${what}</span></div>`;
   }).join('');
 }
 drawKeys(null);
 if (navigator.keyboard && navigator.keyboard.getLayoutMap) navigator.keyboard.getLayoutMap().then(drawKeys).catch(() => {});
 
+function syncPopoverState() {
+  if ($('planeBtn')) $('planeBtn').setAttribute('aria-expanded', String(!$('planeList').hidden));
+  if ($('airportBtn')) $('airportBtn').setAttribute('aria-expanded', String(!$('airportList').hidden));
+}
+
+function fitOpenPopover() {
+  for (const [btnId, listId] of [['planeBtn', 'planeList'], ['airportBtn', 'airportList']]) {
+    const list = $(listId), btn = $(btnId);
+    if (!list || list.hidden || !btn) continue;
+    const rect = btn.getBoundingClientRect();
+    const avail = Math.max(190, Math.min(460, window.innerHeight - rect.bottom - 20));
+    list.style.maxHeight = `${Math.round(avail)}px`;
+  }
+}
+
 function closePopovers(except = null) {
   for (const id of ['keys', 'faults', 'planeList', 'airportList']) {
     if (id !== except) $(id).hidden = true;
   }
+  syncPopoverState();
 }
+
+// Track #flightBar live height so drawers, banners, popovers & narrow HUD never collide with wrapped action pills
+if (typeof ResizeObserver !== 'undefined' && $('flightBar')) {
+  const syncFlightBarHeight = () => {
+    const h = $('flightBar').hidden ? 0 : Math.ceil($('flightBar').getBoundingClientRect().height);
+    if (h > 0) document.documentElement.style.setProperty('--flightbar-h', `${h}px`);
+  };
+  new ResizeObserver(syncFlightBarHeight).observe($('flightBar'));
+  window.addEventListener('resize', () => { syncFlightBarHeight(); fitOpenPopover(); });
+}
+
+document.addEventListener('pointerdown', (e) => {
+  if (!$('planeList').hidden && !e.target.closest('#planeBtn, #planeList')) closePopovers();
+  if (!$('airportList').hidden && !e.target.closest('#airportBtn, #airportList')) closePopovers();
+});
 
 $('keysBtn').onclick = () => { const show = $('keys').hidden; closePopovers('keys'); $('keys').hidden = !show; };
 $('faultsBtn').onclick = () => { const show = $('faults').hidden; closePopovers('faults'); $('faults').hidden = !show; };
@@ -303,34 +334,49 @@ $('mpBtn').onclick = () => toggleMpDrawer(false);
 $('menuMpBtn').onclick = () => toggleMpDrawer(false);
 $('mpClose').onclick = () => { $('mpDrawer').hidden = true; };
 
-// Populate categorized Sailplane & Small Aircraft fleet
+// Populate categorized Sailplane, Small Aircraft & Fighter Jet fleet
+const compactSpec = (s) => String(s || '').replace(/Mach\s+/g, 'M');
 const renderFleetGroup = (title, sub, group) => `
   <div class="fleet-sec">
     <div class="fleet-cat"><span>${title}</span><em>${sub}</em></div>
     <div class="fleet-items">
-      ${Object.values(group).map((a) => `<button type="button" data-id="${a.id}">${a.name}<span>${a.power || a.role || ''}</span></button>`).join('')}
+      ${Object.values(group).map((a) => `<button type="button" data-id="${a.id}"><strong>${a.name}</strong><span>${compactSpec(a.power || a.role || '')}</span></button>`).join('')}
     </div>
   </div>`;
 $('planeGrid').innerHTML =
   renderFleetGroup('Fighter Jets', `${Object.keys(FIGHTER_JETS).length} supersonic jets`, FIGHTER_JETS) +
   renderFleetGroup('Small Powered Aircraft', `${Object.keys(SMALL_AIRCRAFT).length} piston props`, SMALL_AIRCRAFT) +
   renderFleetGroup('Sailplanes & Gliders', `${Object.keys(SAILPLANES).length} gliders`, SAILPLANES);
-$('planeBtn').onclick = () => { const show = $('planeList').hidden; closePopovers('planeList'); $('planeList').hidden = !show; };
+$('planeBtn').onclick = () => {
+  const show = $('planeList').hidden;
+  closePopovers('planeList');
+  $('planeList').hidden = !show;
+  syncPopoverState();
+  if (show) {
+    fitOpenPopover();
+    const active = $('planeGrid').querySelector('button.on');
+    if (active) active.scrollIntoView({ block: 'nearest' });
+  }
+};
 $('planeGrid').onclick = (e) => {
   const b = e.target.closest('button');
-  if (b) { $('planeList').hidden = true; setAircraft(b.dataset.id); }
+  if (b) { closePopovers(); setAircraft(b.dataset.id); }
 };
 
-$('airportGrid').innerHTML = AIRPORTS.map((a) => `<button type="button" data-id="${a.id}">${a.name}<span>${a.where}</span></button>`).join('');
+$('airportGrid').innerHTML = AIRPORTS.map((a) => `<button type="button" data-id="${a.id}"><strong>${a.name}</strong><span>${a.where}</span></button>`).join('');
 $('airportBtn').onclick = () => {
   const show = $('airportList').hidden;
   closePopovers('airportList');
   $('airportList').hidden = !show;
-  if (show) setTimeout(() => $('icao').focus(), 20);
+  syncPopoverState();
+  if (show) {
+    fitOpenPopover();
+    setTimeout(() => $('icao').focus(), 20);
+  }
 };
 $('airportGrid').onclick = (e) => {
   const b = e.target.closest('button');
-  if (b) { $('airportList').hidden = true; setAirport(b.dataset.id); }
+  if (b) { closePopovers(); setAirport(b.dataset.id); }
 };
 
 // Worldwide Place / Mountain / ICAO / Lat-Lon Search
@@ -344,7 +390,7 @@ $('icao').addEventListener('input', () => {
     latestPlaces = res;
     if (!res.length) { $('placeResults').hidden = true; return; }
     $('placeResults').innerHTML = res.map((p, idx) =>
-      `<button type="button" data-idx="${idx}">${p.name}<span>${p.where}${p.elev ? ` · ${Math.round(p.elev)} m` : ''}</span></button>`
+      `<button type="button" data-idx="${idx}"><strong>${p.name}</strong><span>${p.where}${p.elev ? ` · ${Math.round(p.elev)} m` : ''}</span></button>`
     ).join('');
     $('placeResults').hidden = false;
   }, 220);
@@ -1321,11 +1367,11 @@ function renderMpUi() {
   const modeLbl = mp.mode === 'off' ? 'Solo' : mp.mode === 'local' ? 'LAN' : 'Online';
 
   if ($('mpBtn')) {
-    $('mpBtn').textContent = mp.mode === 'off' ? '○ Multiplayer: Off' : online ? `● ${mp.room}: ${count}` : '◌ Connecting…';
+    $('mpBtn').textContent = mp.mode === 'off' ? 'Multiplayer: Off' : online ? `${mp.room}: ${count}` : 'Connecting…';
     $('mpBtn').classList.toggle('mp-off', !online);
   }
   if ($('menuMpBtn')) {
-    $('menuMpBtn').textContent = mp.mode === 'off' ? '○ Multiplayer: Off' : online ? `● ${mp.room} · ${count} Pilot${count === 1 ? '' : 's'}` : '◌ Connecting Sky…';
+    $('menuMpBtn').textContent = mp.mode === 'off' ? 'Multiplayer: Off' : online ? `${mp.room} · ${count}` : 'Connecting…';
     $('menuMpBtn').classList.toggle('live-on', online);
   }
 

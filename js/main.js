@@ -23,6 +23,7 @@ import { XcTask } from './xc-task.js';
 import { HardwareBridge } from './hardware.js';
 import { GooglePhotorealisticTiles, GOOGLE_PROXY_TOKEN, getSavedGoogleKey, saveGoogleKey, isGoogleKeyCleared } from './google-tiles.js';
 import { MultiplayerClient } from './multiplayer.js';
+import { AirspaceMap } from './map-view.js';
 import { WorldEnhancer3D } from './airport-3d.js';
 import { registerWorldServiceWorker, worldCacheStats, countCachedTiles, clearAllWorldCaches } from './world-cache.js';
 import { AutoLand, computeIlsDeviation } from './autoland.js';
@@ -80,6 +81,11 @@ const launch = new LaunchSystem(world);
 const glide = new GlideComputer();
 const hw = new HardwareBridge();
 const mp = new MultiplayerClient(world);
+const airspaceMap = new AirspaceMap({
+  container: $('airspaceMap'),
+  canvas: $('airspaceMapCanvas'),
+  airports: AIRPORTS,
+});
 const nav = new Nav();
 const autoLand = new AutoLand();
 let fm = null, ap = null, systems = null, coupler = null;
@@ -215,6 +221,7 @@ const GLIDER_KEYS = [
   [['Minus', 'Equal'], '-  =', 'MacCready − / +'],
   [['KeyA'], 'A', 'Audio variometer'],
   [['KeyC'], '1 2 3 4 / C', 'Cockpit · Canopy · Chase · Fly-By'],
+  [['Digit5'], '5', 'Live Airspace Map (all pilots)'],
   [['KeyU'], 'U', 'Metric / Imperial'],
   [['KeyM'], 'M', 'Thermal markers'],
   [['KeyX'], 'X', 'XC Triangle racing task'],
@@ -239,6 +246,7 @@ const GA_KEYS = [
   [['KeyZ'], 'Z', 'Toggle hands-free Auto-Flight'],
   [['KeyN'], 'N', 'Auto-Land (ILS approach & full stop)'],
   [['KeyC'], '1 2 3 4 / C', 'Cockpit · Nose · Chase · Fly-By'],
+  [['Digit5'], '5', 'Live Airspace Map (all pilots)'],
   [['KeyU'], 'U', 'Metric / Imperial (km/h · m vs kt · ft)'],
   [['KeyX'], 'X', 'Cross-country GPS waypoints'],
   [['KeyO'], 'O', 'Aerobatic smoke trail'],
@@ -264,6 +272,7 @@ const JET_KEYS = [
   [['KeyZ'], 'Z', 'Toggle hands-free Auto-Flight'],
   [['KeyN'], 'N', 'Auto-Land (ILS approach & full stop)'],
   [['KeyC'], '1 2 3 4 / C', 'Cockpit · HUD Nose · Chase · Supersonic Fly-By'],
+  [['Digit5'], '5', 'Live Airspace Map (all pilots)'],
   [['KeyU'], 'U', 'Metric / Imperial (km/h · m vs kt · ft)'],
   [['KeyX'], 'X', 'Cross-country GPS waypoints'],
   [['KeyO'], 'O', 'Wingtip / aerobatic smoke'],
@@ -327,13 +336,62 @@ document.addEventListener('pointerdown', (e) => {
 
 $('keysBtn').onclick = () => { const show = $('keys').hidden; closePopovers('keys'); $('keys').hidden = !show; };
 $('faultsBtn').onclick = () => { const show = $('faults').hidden; closePopovers('faults'); $('faults').hidden = !show; };
-$('hwBtn').onclick = () => { $('mpDrawer').hidden = true; $('hwDrawer').hidden = !$('hwDrawer').hidden; closePopovers(); };
-$('menuHwBtn').onclick = () => { $('mpDrawer').hidden = true; $('hwDrawer').hidden = !$('hwDrawer').hidden; closePopovers(); };
+$('hwBtn').onclick = () => { $('mpDrawer').hidden = true; if (airspaceMap.open && !airspaceMap.mini) toggleAirspaceMap({ force: false }); $('hwDrawer').hidden = !$('hwDrawer').hidden; closePopovers(); };
+$('menuHwBtn').onclick = () => { $('mpDrawer').hidden = true; if (airspaceMap.open && !airspaceMap.mini) toggleAirspaceMap({ force: false }); $('hwDrawer').hidden = !$('hwDrawer').hidden; closePopovers(); };
 $('hwClose').onclick = () => { $('hwDrawer').hidden = true; };
+
+function syncMapBtn() {
+  if ($('mapBtn')) {
+    $('mapBtn').classList.toggle('pill-accent', airspaceMap.open);
+    $('mapBtn').textContent = airspaceMap.open ? (airspaceMap.mini ? 'Map: Mini' : 'Map: Open') : 'Map';
+  }
+}
+
+function toggleAirspaceMap(opts = {}) {
+  const next = opts.force !== undefined ? !!opts.force : !airspaceMap.open;
+  if (next) {
+    $('hwDrawer').hidden = true;
+    $('mpDrawer').hidden = true;
+    closePopovers();
+  }
+  airspaceMap.setOpen(next, opts);
+  syncMapBtn();
+}
+
+$('mapBtn').onclick = () => toggleAirspaceMap();
+if ($('mpOpenMapBtn')) {
+  $('mpOpenMapBtn').onclick = () => toggleAirspaceMap({ force: true, mini: false, fitAll: mp.peers.size > 0 });
+}
+$('mapCloseBtn').onclick = () => toggleAirspaceMap({ force: false });
+$('mapFollowBtn').onclick = () => airspaceMap.centerOnSelf(true);
+$('mapFitBtn').onclick = () => airspaceMap.fitAll();
+$('mapMiniBtn').onclick = () => { airspaceMap.toggleMini(); syncMapBtn(); };
+$('mapZoomIn').onclick = () => airspaceMap.zoomStep(1);
+$('mapZoomOut').onclick = () => airspaceMap.zoomStep(-1);
+$('mapLayerSeg').onclick = (e) => {
+  const b = e.target.closest('button[data-layer]');
+  if (b) airspaceMap.setLayer(b.dataset.layer);
+};
+$('mapPilotList').onclick = (e) => {
+  const selfBtn = e.target.closest('button[data-map-self]');
+  if (selfBtn) { airspaceMap.centerOnSelf(true); return; }
+  const peerBtn = e.target.closest('button[data-map-peer]');
+  if (peerBtn) airspaceMap.selectPeer(peerBtn.dataset.mapPeer, true);
+};
+$('mapSelectedCard').onclick = (e) => {
+  const b = e.target.closest('button[data-map-act]');
+  if (!b) return;
+  const act = b.dataset.mapAct;
+  if (act === 'deselect') { airspaceMap.selectedPeerId = null; airspaceMap._syncDomUi(); }
+  else if (act === 'follow') { airspaceMap.selectPeer(b.dataset.id, true); }
+  else if (act === 'wing') { toggleAirspaceMap({ force: false }); joinWingman(b.dataset.id); }
+  else if (act === 'tow') { toggleAirspaceMap({ force: false }); hookBehindPeer(b.dataset.id); }
+};
 
 function toggleMpDrawer(focusChat = false) {
   const show = $('mpDrawer').hidden;
   $('hwDrawer').hidden = true;
+  if (show && airspaceMap.open && !airspaceMap.mini) toggleAirspaceMap({ force: false });
   closePopovers();
   $('mpDrawer').hidden = !show;
   if (show) {
@@ -1387,6 +1445,7 @@ function toMenu() {
   document.body.classList.remove('flying');
   $('hud').hidden = true;
   $('flightBar').hidden = true;
+  toggleAirspaceMap({ force: false });
   closePopovers();
   sound.setLevel(0);
   place();
@@ -1812,10 +1871,14 @@ function handleKeys() {
     if (S.mode !== 'fly') { if (code === 'Enter' && document.activeElement !== $('icao')) startFlight(); continue; }
     switch (code) {
       case 'KeyC': cycleView(); break;
-      case 'Digit1': setViewMode('cockpit'); break;
-      case 'Digit2': setViewMode('canopy'); break;
-      case 'Digit3': setViewMode('chase'); break;
-      case 'Digit4': setViewMode('flyby'); break;
+      case 'Digit1': if (airspaceMap.open && !airspaceMap.mini) toggleAirspaceMap({ force: false }); setViewMode('cockpit'); break;
+      case 'Digit2': if (airspaceMap.open && !airspaceMap.mini) toggleAirspaceMap({ force: false }); setViewMode('canopy'); break;
+      case 'Digit3': if (airspaceMap.open && !airspaceMap.mini) toggleAirspaceMap({ force: false }); setViewMode('chase'); break;
+      case 'Digit4': if (airspaceMap.open && !airspaceMap.mini) toggleAirspaceMap({ force: false }); setViewMode('flyby'); break;
+      case 'Digit5':
+      case 'KeyJ':
+        toggleAirspaceMap();
+        break;
       case 'KeyY': if (!S.def.engine) releaseTow(); break;
       case 'KeyE':
         if (S.def && S.def.engine) {
@@ -1858,6 +1921,7 @@ function handleKeys() {
       case 'KeyR': place(); toast('Flight restarted', '', 1.4); break;
       case 'KeyP': S.paused = !S.paused; toast(S.paused ? 'Paused' : 'Flying', '', S.paused ? 1e6 : 1); break;
       case 'Escape':
+        if (airspaceMap.open) { toggleAirspaceMap({ force: false }); break; }
         if (!$('mpDrawer').hidden) { $('mpDrawer').hidden = true; break; }
         if (!$('hwDrawer').hidden) { $('hwDrawer').hidden = true; break; }
         toMenu();
@@ -2404,6 +2468,7 @@ function frame(now) {
   skyLife.update(S.paused ? 0 : dt, cam, fm, activeThermals, air, S.terrain, S.geo);
   xcTask.update(S.paused ? 0 : dt, cam, fm, glide.te, S.terrain);
   mp.update(dt, { fm, geo: S.geo, cam, S, night: atm.night, illum, time: now / 1000, skyLife });
+  airspaceMap.update(dt, { fm, geo: S.geo, mp, S, xcTask, skyLife });
   if (flying && mp.activeRace && xcTask.enabled) {
     raceReportT -= dt;
     if (raceReportT <= 0) {

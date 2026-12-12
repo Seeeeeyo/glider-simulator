@@ -609,8 +609,8 @@ body.flying #mpDrawer {
   bottom: calc(var(--flightbar-h, 36px) + clamp(22px, 2.8vh, 32px));
 }
 
-/* Hide top-right map attribution while a right-side drawer is open so text never collides behind glass */
-body:has(#hwDrawer:not([hidden]), #mpDrawer:not([hidden])) #credit {
+/* Hide top-right map attribution while a right-side drawer or airspace map is open so text never collides behind glass */
+body:has(#hwDrawer:not([hidden]), #mpDrawer:not([hidden]), #airspaceMap:not([hidden])) #credit {
   opacity: 0;
   pointer-events: none;
 }
@@ -915,6 +915,286 @@ body:has(#hwDrawer:not([hidden]), #mpDrawer:not([hidden])) #credit {
 }
 .small-btn:hover { background: var(--accent); border-color: var(--accent); color: #0b0e13; }
 
+.small-btn.on {
+  background: rgba(56, 214, 107, 0.20);
+  border-color: var(--lift);
+  color: var(--lift);
+}
+
+/* ---- Live Multiplayer Airspace Map */
+#airspaceMap {
+  position: fixed;
+  inset: clamp(14px, 2vw, 26px);
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  background: rgba(11, 15, 21, 0.92);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  overflow: hidden;
+}
+body.flying #airspaceMap:not(.mini) {
+  bottom: calc(var(--flightbar-h, 36px) + clamp(24px, 3vh, 36px));
+}
+#airspaceMap.mini {
+  inset: auto;
+  top: clamp(14px, 2vw, 24px);
+  right: clamp(16px, 2.2vw, 32px);
+  width: min(340px, calc(100vw - 32px));
+  height: 248px;
+}
+.map-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(16, 21, 29, 0.86);
+  flex-shrink: 0;
+}
+#airspaceMap.mini .map-head {
+  padding: 7px 10px;
+  gap: 6px;
+}
+.map-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.map-head h2 {
+  font-size: 0.98rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+#airspaceMap.mini .map-head h2 { font-size: 0.82rem; }
+#airspaceMap.mini .map-layer-seg,
+#airspaceMap.mini #mapFitBtn { display: none; }
+.map-head-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.map-btn-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#airspaceMap.mini .small-btn,
+#airspaceMap.mini .close-btn {
+  padding: 4px 8px;
+  font-size: 0.72rem;
+}
+.map-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: #0b0e13;
+}
+#airspaceMapCanvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+#airspaceMapCanvas:active { cursor: grabbing; }
+
+.map-pilot-panel {
+  position: absolute;
+  top: 52px;
+  left: 14px;
+  bottom: 44px;
+  width: min(236px, 38vw);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+}
+#airspaceMap.mini .map-pilot-panel { display: none; }
+
+.map-pilot-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(11, 15, 21, 0.84);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--line);
+  text-align: left;
+  color: var(--ink);
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.map-pilot-row:hover {
+  border-color: var(--line-strong);
+  background: rgba(16, 21, 29, 0.94);
+}
+.map-pilot-row.active {
+  border-color: var(--accent);
+  background: rgba(255, 91, 31, 0.14);
+}
+.map-pilot-row.self.active {
+  border-color: var(--lift);
+  background: rgba(56, 214, 107, 0.14);
+}
+.map-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+.map-dot.self { background: var(--lift); }
+.map-dot.peer { background: var(--accent); }
+.map-dot.tug { background: var(--warn); }
+.map-pilot-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.map-pilot-main strong {
+  font-size: 0.80rem;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.map-pilot-main strong em {
+  font-style: normal;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--lift);
+  margin-left: 4px;
+}
+.map-pilot-main small {
+  font-size: 0.72rem;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.map-pilot-empty {
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: rgba(11, 15, 21, 0.82);
+  border: 1px solid var(--line);
+  font-size: 0.74rem;
+  color: var(--dim);
+  line-height: 1.4;
+}
+
+.map-zoom-stack {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+#airspaceMap.mini .map-zoom-stack {
+  top: 8px;
+  right: 8px;
+}
+.map-zoom-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  background: rgba(11, 15, 21, 0.86);
+  border: 1px solid var(--line-strong);
+  color: var(--ink);
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+}
+#airspaceMap.mini .map-zoom-btn {
+  width: 24px;
+  height: 24px;
+  font-size: 0.92rem;
+}
+.map-zoom-btn:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #0b0e13;
+}
+
+.map-selected-card {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  width: min(310px, calc(100% - 28px));
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(11, 15, 21, 0.92);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--line-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.map-sel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+.map-sel-head strong {
+  display: block;
+  font-size: 0.94rem;
+  font-weight: 800;
+  color: var(--accent);
+}
+.map-sel-head span {
+  display: block;
+  font-size: 0.74rem;
+  color: var(--dim);
+}
+.map-sel-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px 10px;
+  font-variant-numeric: tabular-nums;
+}
+.map-sel-stats em {
+  display: block;
+  font-style: normal;
+  font-size: 0.70rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.map-sel-stats b {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+.map-sel-stats b small {
+  font-weight: 600;
+  color: var(--dim);
+}
+.map-sel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 /* ---- Floating Popovers (Keys & Faults) */
 .popover-floating {
   position: fixed;
@@ -998,7 +1278,7 @@ body:has(#hwDrawer:not([hidden]), #mpDrawer:not([hidden])) #credit {
 
 [hidden] { display: none !important; }
 body.record #menu, body.record #hud, body.record #toast, body.record #flightBar,
-body.record #hwDrawer, body.record #mpDrawer, body.record #unicomBanner,
+body.record #hwDrawer, body.record #mpDrawer, body.record #airspaceMap, body.record #unicomBanner,
 body.record #keys, body.record #faults, body.record #credit, body.record #load {
   opacity: 0 !important;
   pointer-events: none;
@@ -1047,5 +1327,8 @@ body.record #keys, body.record #faults, body.record #credit, body.record #load {
   #flightBar button { padding: 5px 8px; }
   #hud { left: 14px; right: 14px; bottom: calc(var(--flightbar-h, 72px) + 28px); }
   #hwDrawer, #mpDrawer { left: 12px; right: 12px; width: auto; top: 12px; }
+  #airspaceMap { inset: 10px; bottom: calc(var(--flightbar-h, 72px) + 18px); }
+  #airspaceMap.mini { width: calc(100vw - 24px); right: 12px; top: 12px; height: 210px; }
+  .map-pilot-panel { display: none; }
   #credit { display: none; }
 }

@@ -58,6 +58,9 @@ export class Input {
       if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    window.addEventListener('focusin', (e) => {
+      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) this.keys.clear();
+    });
     window.addEventListener('blur', () => this.keys.clear());
     el.addEventListener('pointerdown', (e) => { if (e.button !== 0) return; this.dragging = true; el.setPointerCapture(e.pointerId); });
     el.addEventListener('pointerup', () => { this.dragging = false; });

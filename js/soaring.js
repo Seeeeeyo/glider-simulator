@@ -248,7 +248,8 @@ export class LaunchSystem {
   constructor(world = null) {
     this.world = world;
     this.headless = !world || typeof document === 'undefined';
-    this.mode = 'none';        // 'none' | 'aerotow' | 'winch'
+    this.mode = 'none';        // 'none' | 'aerotow' | 'mp_aerotow' | 'winch'
+    this.playerTug = null;
     this.attached = false;
     this.tension = 0;          // N
     this.ropeLen = 48;         // m
@@ -314,6 +315,24 @@ export class LaunchSystem {
     this.status = 'Aerotow · All out';
   }
 
+  setupPlayerAerotow(peer, fm) {
+    this.clear();
+    this.mode = 'mp_aerotow';
+    this.playerTug = peer;
+    this.attached = true;
+    this.ropeLen = 48;
+    Object.assign(this.tug, {
+      n: peer.n, e: peer.e, alt: peer.alt,
+      vn: peer.vn || 0, ve: peer.ve || 0, vd: peer.vd || 0,
+      hdg: peer.hdg || 0, pitch: peer.pitch || 0, roll: peer.roll || 0,
+      rpm: peer.rpm || 2200, peelOff: false, hookGrace: 3.5,
+    });
+    fm.ctl.park = false;
+    fm.hookStep = (m, dt, onGround, r11, r12, r13, r21, r22, r23, r31, r32, r33) =>
+      this._stepAerotowHook(m, dt, onGround, r11, r12, r13, r21, r22, r23, r31, r32, r33);
+    this.status = `Tow (${peer.cs}) · Hooked`;
+  }
+
   setupWinch(dep, air, fm) {
     this.clear();
     this.mode = 'winch';
@@ -334,6 +353,7 @@ export class LaunchSystem {
 
   clear(fm = null) {
     this.mode = 'none';
+    this.playerTug = null;
     this.attached = false;
     this.tension = 0;
     this.wireAngle = 0;
@@ -435,6 +455,21 @@ export class LaunchSystem {
         this._drawRope(cam, this._tugTailWorld(), this._hookWorld(fm, fm.def.hooks ? fm.def.hooks.nose : [2.5, 0, 0.12]), this.ropeLen);
         this.status = `Aerotow · ${Math.round((this.tension / 100)) / 10} kN`;
       }
+    } else if (this.mode === 'mp_aerotow') {
+      if (this.tugModel) this.tugModel.group.visible = false;
+      const p = this.playerTug;
+      if (this.attached && p && p.hasState && fm) {
+        Object.assign(this.tug, {
+          n: p.n, e: p.e, alt: p.alt,
+          vn: p.vn || 0, ve: p.ve || 0, vd: p.vd || 0,
+          hdg: p.hdg || 0, pitch: p.pitch || 0, roll: p.roll || 0,
+          rpm: p.rpm || 2100,
+        });
+        this._drawRope(cam, this._tugTailWorld(), this._hookWorld(fm, fm.def.hooks ? fm.def.hooks.nose : [2.5, 0, 0.12]), this.ropeLen);
+        this.status = `Tow ${p.cs} · ${(this.tension / 1000).toFixed(1)} kN`;
+      } else {
+        this.ropeLine.visible = false;
+      }
     } else if (this.mode === 'winch') {
       const w = this.winch;
       w.alt = air.ground(w.n, w.e) + 1.1;
@@ -495,6 +530,13 @@ export class LaunchSystem {
   // 240 Hz Aerotow rope force + wing-runner stabilization
   _stepAerotowHook(fm, dt, onGround, r11, r12, r13, r21, r22, r23, r31, r32, r33) {
     if (!this.attached) return null;
+    if (this.mode === 'mp_aerotow' && this.playerTug) {
+      const p = this.playerTug;
+      this.tug.n = p.n; this.tug.e = p.e; this.tug.alt = p.alt;
+      this.tug.vn = p.vn || 0; this.tug.ve = p.ve || 0; this.tug.vd = p.vd || 0;
+      this.tug.hdg = p.hdg || 0; this.tug.pitch = p.pitch || 0;
+      if (this.tug.hookGrace > 0) this.tug.hookGrace = Math.max(0, this.tug.hookGrace - dt);
+    }
     const r = fm.def.hooks ? fm.def.hooks.nose : [2.52, 0, 0.12];
     const rx = r[0], ry = r[1], rz = r[2], wb = fm.w;
     const on = r11 * rx + r12 * ry + r13 * rz;
@@ -517,10 +559,20 @@ export class LaunchSystem {
     const stretch = dist - this.ropeLen;
     if (stretch > 0) {
       const relV = (this.tug.vn - hvn) * un + (this.tug.ve - hve) * ue + (this.tug.vd - hvd) * ud;
-      T = Math.max(0, 2600 * stretch + 950 * relV);
-      if (T > 8200) {
-        this.release(fm, 'Tow rope weak link broke!');
-        return null;
+      if (this.mode === 'mp_aerotow') {
+        T = Math.max(0, 1450 * stretch + 580 * relV);
+        if (this.tug.hookGrace > 0) T = Math.min(T, 4200);
+        if (T > 18000 && stretch > 18) {
+          this.release(fm, 'Tow rope weak link broke!');
+          return null;
+        }
+        T = Math.min(T, 6500);
+      } else {
+        T = Math.max(0, 2600 * stretch + 950 * relV);
+        if (T > 8200) {
+          this.release(fm, 'Tow rope weak link broke!');
+          return null;
+        }
       }
     }
     this.tension = T;

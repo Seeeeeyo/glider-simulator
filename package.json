@@ -7,7 +7,7 @@
   "license": "MIT",
   "scripts": {
     "start": "python3 panel/panel_server.py 8000",
-    "test": "node test/validate.mjs all && node test/systems.mjs && node test/nav.mjs && node test/soaring.mjs",
+    "test": "node test/validate.mjs all && node test/systems.mjs && node test/nav.mjs && node test/soaring.mjs && node test/multiplayer.mjs",
     "validation": "node tools/validation-page.mjs"
   }
 }

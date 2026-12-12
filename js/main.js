@@ -22,6 +22,7 @@ import { SkyLife, IgcLogger } from './skylife.js';
 import { XcTask } from './xc-task.js';
 import { HardwareBridge } from './hardware.js';
 import { GooglePhotorealisticTiles, getSavedGoogleKey, saveGoogleKey, isGoogleKeyCleared } from './google-tiles.js';
+import { MultiplayerClient } from './multiplayer.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -74,6 +75,7 @@ const igc = new IgcLogger();
 const launch = new LaunchSystem(world);
 const glide = new GlideComputer();
 const hw = new HardwareBridge();
+const mp = new MultiplayerClient(world);
 const nav = new Nav();
 let fm = null, ap = null, systems = null, coupler = null;
 const sound = new Sound();
@@ -154,11 +156,19 @@ const GA_FAULTS = {
 launch.onRelease = (reason) => {
   sound.clunk(1.0);
   if (cockpit) cockpit.triggerTowPull();
+  if (mp.towedByTugId) {
+    mp.sendTowEvent('release', mp.towedByTugId, 0, reason);
+    mp.towedByTugId = null;
+  }
   toast(reason, '', 2.8);
 };
 xcTask.onCapture = (wpName, nextInfo, finished) => {
   sound.clunk(0.9);
   toast(finished ? `XC Task Complete!` : `Turnpoint Captured: ${wpName}`, finished ? nextInfo : `Next: ${nextInfo}`, 3.8);
+  if (mp.activeRace && fm) {
+    const sum = xcTask.getHudSummary(fm);
+    mp.sendRaceProgress(xcTask.activeIdx, sum ? sum.remKm : 0, sum ? sum.speedKmh : 0, sum && sum.finishedMs ? sum.finishedMs : 0);
+  }
 };
 
 // ------------------------------------------------------------------ UI & Controls
@@ -187,6 +197,8 @@ const GLIDER_KEYS = [
   [['KeyU'], 'U', 'Metric / Imperial'],
   [['KeyM'], 'M', 'Thermal markers'],
   [['KeyX'], 'X', 'XC Triangle racing task'],
+  [['KeyO'], 'O', 'Wingtip / aerobatic smoke'],
+  [['Slash'], '/', 'Multiplayer & Unicom 122.80'],
   [['KeyL'], 'L', 'Download .IGC flight log'],
   [['KeyQ'], 'Q', 'Set QNH'],
   [['KeyR'], 'R', 'Restart launch'],
@@ -207,6 +219,8 @@ const GA_KEYS = [
   [['KeyC'], '1 2 3 4 / C', 'Cockpit · Nose · Chase · Fly-By'],
   [['KeyU'], 'U', 'Metric / Imperial (km/h · m vs kt · ft)'],
   [['KeyX'], 'X', 'Cross-country GPS waypoints'],
+  [['KeyO'], 'O', 'Aerobatic smoke trail'],
+  [['Slash'], '/', 'Multiplayer & Unicom 122.80'],
   [['KeyL'], 'L', 'Download .IGC GPS tracklog'],
   [['KeyQ'], 'Q', 'Set altimeter QNH'],
   [['KeyR'], 'R', 'Restart flight'],
@@ -234,9 +248,23 @@ function closePopovers(except = null) {
 
 $('keysBtn').onclick = () => { const show = $('keys').hidden; closePopovers('keys'); $('keys').hidden = !show; };
 $('faultsBtn').onclick = () => { const show = $('faults').hidden; closePopovers('faults'); $('faults').hidden = !show; };
-$('hwBtn').onclick = () => { $('hwDrawer').hidden = !$('hwDrawer').hidden; closePopovers(); };
-$('menuHwBtn').onclick = () => { $('hwDrawer').hidden = !$('hwDrawer').hidden; closePopovers(); };
+$('hwBtn').onclick = () => { $('mpDrawer').hidden = true; $('hwDrawer').hidden = !$('hwDrawer').hidden; closePopovers(); };
+$('menuHwBtn').onclick = () => { $('mpDrawer').hidden = true; $('hwDrawer').hidden = !$('hwDrawer').hidden; closePopovers(); };
 $('hwClose').onclick = () => { $('hwDrawer').hidden = true; };
+
+function toggleMpDrawer(focusChat = false) {
+  const show = $('mpDrawer').hidden;
+  $('hwDrawer').hidden = true;
+  closePopovers();
+  $('mpDrawer').hidden = !show;
+  if (show) {
+    renderMpUi();
+    if (focusChat) setTimeout(() => $('mpChatInput').focus(), 20);
+  }
+}
+$('mpBtn').onclick = () => toggleMpDrawer(false);
+$('menuMpBtn').onclick = () => toggleMpDrawer(false);
+$('mpClose').onclick = () => { $('mpDrawer').hidden = true; };
 
 // Populate categorized Sailplane & Small Aircraft fleet
 const renderFleetGroup = (title, sub, group) => `
@@ -753,8 +781,27 @@ function cycleView() {
 function releaseTow() {
   if (launch.attached) {
     launch.release(fm, 'Tow released · Clear right!');
+  } else if (mp.towingGliderId) {
+    mp.sendTowEvent('release', mp.selfId, 0, `${mp.callsign} released tow`);
+    mp.towingGliderId = null;
+    mp.towingGliderCs = '';
+    fm.hookStep = null;
+    sound.clunk(0.8);
+    toast('Dropped tow rope', '', 2.0);
   } else if (S.mode === 'fly' && fm.out.onGround && fm.out.gs < 2) {
-    // Re-hook on the runway if stopped on the ground!
+    // Check if a powered multiplayer player is nearby on the ground (< 180 m) -> hook onto them!
+    let nearPlayerTug = null, bestD = 180;
+    for (const p of mp.peers.values()) {
+      if (p.hasState && p.def && p.def.engine && p.distM < bestD) {
+        bestD = p.distM;
+        nearPlayerTug = p;
+      }
+    }
+    if (nearPlayerTug && !S.def.engine) {
+      hookBehindPeer(nearPlayerTug.id);
+      return;
+    }
+    // Otherwise re-hook onto AI tug or winch on the runway!
     if (S.startMode === 'winch') launch.setupWinch(S.dep, air, fm);
     else launch.setupAerotow(S.dep, air, fm);
     sound.clunk(0.8);
@@ -802,6 +849,7 @@ async function setAirport(query) {
   if (token !== S.token) return true;
   applyTime();
   place();
+  mp.sendHello({ plane: S.aircraftId, apt: a.id || 'MP', aptName: a.name });
   return true;
 }
 
@@ -912,6 +960,7 @@ function setAircraft(id) {
   $('planeRole').textContent = def.power || def.role || '';
   syncAircraftUI(def);
   place();
+  mp.sendHello({ plane: def.id, apt: S.airport ? S.airport.id : 'LSGS', aptName: S.airport ? S.airport.name : 'Sion' });
 }
 
 function rigFor(def) {
@@ -955,6 +1004,10 @@ function trimTo(ias, vs) {
 
 function place() {
   if (!S.airport || !S.weather || !fm) return;
+  if (mp.towedByTugId) {
+    mp.sendTowEvent('release', mp.towedByTugId, 0, 'Reset');
+    mp.towedByTugId = null;
+  }
   launch.clear(fm);
   glide.reset();
   S.dumpingBallast = false;
@@ -1072,6 +1125,7 @@ async function startFlight() {
   if (!S.airport) return;
   closePopovers();
   $('hwDrawer').hidden = true;
+  $('mpDrawer').hidden = true;
   await sound.start();
   S.mode = 'fly';
   S.paused = false;
@@ -1154,6 +1208,366 @@ function toggleBallastOrAux() {
   }
 }
 
+function toggleSmoke() {
+  mp.smokeOn = !mp.smokeOn;
+  const lbl = `Smoke: ${mp.smokeOn ? 'On' : 'Off'}`;
+  if ($('smokeBtn')) {
+    $('smokeBtn').textContent = lbl;
+    $('smokeBtn').classList.toggle('pill-accent', mp.smokeOn);
+  }
+  if ($('mpDrawerSmokeBtn')) $('mpDrawerSmokeBtn').textContent = `Smoke Trail (O): ${mp.smokeOn ? 'On' : 'Off'}`;
+  toast(mp.smokeOn ? 'Wingtip / Aerobatic Smoke ON' : 'Smoke Trail Off', mp.smokeOn ? 'Visible to all multiplayer pilots in sky' : '', 1.6);
+}
+if ($('smokeBtn')) $('smokeBtn').onclick = toggleSmoke;
+if ($('mpDrawerSmokeBtn')) $('mpDrawerSmokeBtn').onclick = toggleSmoke;
+
+// ------------------------------------------------------------------ Multiplayer UI, Wingman Join, Live Aerotow & Unicom
+let unicomBannerT = 0, mpRosterUiT = 0, raceReportT = 0;
+
+function escHtml(s) {
+  return String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function showUnicomBanner(msg) {
+  const el = $('unicomBanner');
+  if (!el) return;
+  el.innerHTML = `<b>122.80 · ${escHtml(msg.cs)}</b>${escHtml(msg.text)}`;
+  el.hidden = false;
+  unicomBannerT = 5.5;
+}
+
+function renderMpChat() {
+  const box = $('mpChatList');
+  if (!box) return;
+  if (!mp.chatLog.length) {
+    box.innerHTML = `<div class="mp-chat-empty">Unicom 122.80 quiet — transmit to say hello or coordinate aerotow!</div>`;
+    return;
+  }
+  box.innerHTML = mp.chatLog.map((m) => {
+    const isSelf = m.id && m.id === mp.selfId;
+    return `<div class="mp-chat-msg${isSelf ? ' self' : ''}"><b>${escHtml(m.cs)}:</b><span>${escHtml(m.text)}</span></div>`;
+  }).join('');
+  box.scrollTop = box.scrollHeight;
+}
+
+function renderMpUi() {
+  const online = mp.status === 'connected';
+  const count = online ? mp.peers.size + 1 : 0;
+  const modeLbl = mp.mode === 'off' ? 'Solo' : mp.mode === 'local' ? 'LAN' : 'Online';
+
+  if ($('mpBtn')) {
+    $('mpBtn').textContent = mp.mode === 'off' ? '○ Multiplayer: Off' : online ? `● ${mp.room}: ${count}` : '◌ Connecting…';
+    $('mpBtn').classList.toggle('mp-off', !online);
+  }
+  if ($('menuMpBtn')) {
+    $('menuMpBtn').textContent = mp.mode === 'off' ? '○ Multiplayer: Off' : online ? `● ${mp.room} · ${count} Pilot${count === 1 ? '' : 's'}` : '◌ Connecting Sky…';
+    $('menuMpBtn').classList.toggle('live-on', online);
+  }
+
+  for (const b of $('mpModeSeg').children) b.classList.toggle('on', b.dataset.m === mp.mode);
+  if (document.activeElement !== $('mpCallsign')) $('mpCallsign').value = mp.callsign;
+  if (document.activeElement !== $('mpRoomInput')) $('mpRoomInput').value = mp.room;
+
+  const badge = $('mpStatusBadge');
+  if (mp.mode === 'off') {
+    badge.textContent = 'Offline Solo';
+    badge.className = 'status-pill';
+  } else if (online) {
+    badge.textContent = `${modeLbl} · ${mp.room}`;
+    badge.className = 'status-pill ok';
+  } else {
+    badge.textContent = 'Connecting…';
+    badge.className = 'status-pill';
+  }
+
+  $('mpCountText').textContent = String(online ? count : 0);
+  $('mpPingText').textContent = online && mp.rttMs !== null ? `${mp.rttMs} ms RTT` : (mp.mode === 'off' ? 'Disconnected' : ' Handshaking…');
+
+  // Race UI
+  const rBadge = $('mpRaceBadge');
+  if (mp.activeRace) {
+    rBadge.textContent = `Active · ${mp.activeRace.siteName}`;
+    rBadge.className = 'status-pill ok';
+    $('mpStopRaceBtn').hidden = false;
+    $('mpRaceBoard').hidden = false;
+    if (mp.raceStandings.length) {
+      $('mpRaceBoard').innerHTML = mp.raceStandings.map((r, idx) => {
+        const stat = r.finishedMs ? `FIN · ${r.speedKmh} km/h` : `TP${r.activeIdx + 1} · ${r.distRemKm} km rem · ${r.speedKmh} km/h`;
+        return `<div class="mp-race-row"><b>#${idx + 1} ${escHtml(r.cs)}</b><span>${stat}</span></div>`;
+      }).join('');
+    } else {
+      $('mpRaceBoard').innerHTML = `<div class="mp-chat-empty">Fly through Turnpoint 1 cylinder to post split times!</div>`;
+    }
+  } else {
+    rBadge.textContent = 'Idle';
+    rBadge.className = 'status-pill';
+    $('mpStopRaceBtn').hidden = true;
+    $('mpRaceBoard').hidden = true;
+  }
+
+  // Live Pilot Roster
+  const list = $('mpPeerList');
+  if (!online) {
+    list.innerHTML = `<div class="mp-chat-empty">${mp.mode === 'off' ? 'Select Global Online or Local LAN above to fly with other pilots.' : 'Connecting to airspace room…'}</div>`;
+    return;
+  }
+  const metric = S.units !== 'imperial';
+  const cards = [];
+  const selfPlane = S.def ? S.def.name : 'ASK 21';
+  const selfApt = S.airport ? S.airport.id : 'LSGS';
+  cards.push(`
+    <div class="mp-peer-card self">
+      <div class="mp-peer-info">
+        <strong>${escHtml(mp.callsign)} (You)</strong>
+        <small>${escHtml(selfPlane)} · ${escHtml(selfApt)}</small>
+      </div>
+      <span class="status-pill ok">Live</span>
+    </div>`);
+
+  for (const p of mp.peers.values()) {
+    const distStr = Number.isFinite(p.distM)
+      ? (p.distM < 1000 ? `${Math.round(p.distM)} m` : `${(p.distM / 1000).toFixed(1)} km`)
+      : (p.aptName || p.apt || 'Online');
+    const altStr = p.hasState ? (metric ? ` · ${Math.round(p.alt)} m` : ` · ${Math.round(p.alt / FT)} ft`) : '';
+    const canTowBehind = !!(p.def && p.def.engine);
+    cards.push(`
+      <div class="mp-peer-card">
+        <div class="mp-peer-info">
+          <strong>${escHtml(p.cs)}</strong>
+          <small>${escHtml(p.def.name)} · ${escHtml(p.apt || '')} · ${distStr}${altStr}</small>
+        </div>
+        <div class="mp-peer-btns">
+          <button type="button" class="mp-mini-btn" data-act="wing" data-id="${escHtml(p.id)}">Join Wing</button>
+          ${canTowBehind ? `<button type="button" class="mp-mini-btn tow" data-act="tow" data-id="${escHtml(p.id)}">Tow Behind</button>` : ''}
+        </div>
+      </div>`);
+  }
+  if (mp.peers.size === 0) {
+    cards.push(`<div class="mp-chat-empty">Share your Room Invite Link to fly formation, aerotow, or race together!</div>`);
+  }
+  list.innerHTML = cards.join('');
+}
+
+async function joinWingman(peerId) {
+  const p = mp.peers.get(peerId);
+  if (!p) return;
+  if (!p.hasState) {
+    if (p.apt) await setAirport(p.apt);
+    toast(`Moved to ${p.cs}'s airfield`, p.aptName || p.apt, 2.5);
+    return;
+  }
+  if (!S.geo || Math.hypot(p.e - fm.pos[1], p.n - fm.pos[0]) > 32000) {
+    await setAirport({
+      id: p.apt || 'WING',
+      name: p.aptName || `${p.cs} Airspace`,
+      where: 'Multiplayer Formation',
+      lat: p.lat,
+      lon: p.lon,
+      elev: Math.max(0, p.alt - 700),
+      code: 'PK',
+    });
+  }
+  const loc = S.geo.toLocal(p.lat, p.lon);
+  p.n = loc.n; p.e = loc.e; p.alt = p.targetAlt;
+  if (S.mode !== 'fly') await startFlight();
+  launch.clear(fm);
+  setAutoFlight(false, false);
+
+  const powered = !!(S.def && S.def.engine);
+  const hdg = p.hdg || 0;
+  // 85 m off right-rear 45° echelon wingtip
+  const back = 60, right = 60;
+  const wn = p.n - Math.cos(hdg) * back - Math.sin(hdg) * right;
+  const we = p.e - Math.sin(hdg) * back + Math.cos(hdg) * right;
+  const gh = S.terrain ? S.terrain.heightAt(we, wn) : 0;
+  const wAlt = Math.max(gh + 80, p.alt + 8);
+  const spd = Math.max(powered ? 36 : 25, p.ias || 30);
+
+  fm.reset({ n: wn, e: we, alt: wAlt, heading: hdg, speed: spd, pitch: 0.02, running: powered, throttle: powered ? 0.74 : 0 });
+  if (S.def.gear && S.def.gear.retractable) { fm.ctl.gear = 0; fm.gearPos = 0; }
+  $('mpDrawer').hidden = true;
+  toast(`Formed up on ${p.cs}'s right wing`, `${p.def.name} · 85 m echelon`, 3.2);
+}
+
+async function hookBehindPeer(peerId) {
+  const p = mp.peers.get(peerId);
+  if (!p || !p.hasState) {
+    toast('Tug telemetry not ready yet', 'Wait a moment for position sync', 2.0);
+    return;
+  }
+  if (S.def && S.def.engine) {
+    setAircraft('ask21');
+  }
+  if (!S.geo || Math.hypot(p.e - fm.pos[1], p.n - fm.pos[0]) > 32000) {
+    await setAirport(p.apt || `${p.lat},${p.lon}`);
+  }
+  const loc = S.geo.toLocal(p.lat, p.lon);
+  p.n = loc.n; p.e = loc.e; p.alt = p.targetAlt;
+  if (S.mode !== 'fly') await startFlight();
+
+  const hdg = p.hdg || 0;
+  const tugGh = S.terrain ? S.terrain.heightAt(p.e, p.n) : 0;
+  const onGnd = p.gnd || p.alt - tugGh < 8;
+  const distBack = onGnd ? 53.5 : 55.2;
+  const gn = p.n - Math.cos(hdg) * distBack;
+  const ge = p.e - Math.sin(hdg) * distBack;
+  const gh = S.terrain ? S.terrain.heightAt(ge, gn) : tugGh;
+
+  if (onGnd) {
+    air.hold = gh;
+    fm.reset({ n: gn, e: ge, heading: hdg, running: false, throttle: 0 });
+    fm.ctl.trim = 0.08;
+  } else {
+    const tugSpd = Math.hypot(p.vn || 0, p.ve || 0) || Math.max(26, p.ias || 32);
+    fm.reset({ n: gn, e: ge, alt: Math.max(gh + 20, p.alt - 0.5), heading: hdg, speed: tugSpd, pitch: 0.03, throttle: 0 });
+    if (p.vn || p.ve) {
+      fm.vel[0] = p.vn;
+      fm.vel[1] = p.ve;
+      fm.vel[2] = p.vd || 0;
+    }
+  }
+  launch.setupPlayerAerotow(p, fm);
+  mp.towedByTugId = p.id;
+  mp.sendTowEvent('hook', p.id, 0);
+  sound.clunk(0.9);
+  $('mpDrawer').hidden = true;
+  toast(`Hooked on Live Aerotow behind ${p.cs}!`, `Follow ${p.def.name} · Press Y to release tow`, 4.2);
+}
+
+$('mpModeSeg').onclick = (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const mode = b.dataset.m;
+  mp.setModeAndRoom(mode, $('mpRoomInput').value || mp.room, {
+    plane: S.aircraftId,
+    apt: S.airport ? S.airport.id : 'LSGS',
+    aptName: S.airport ? S.airport.name : 'Sion',
+  });
+  renderMpUi();
+};
+
+$('mpCallsign').addEventListener('change', () => {
+  $('mpCallsign').value = mp.setCallsign($('mpCallsign').value, {
+    plane: S.aircraftId,
+    apt: S.airport ? S.airport.id : 'LSGS',
+    aptName: S.airport ? S.airport.name : 'Sion',
+  });
+});
+
+$('mpJoinRoomBtn').onclick = () => {
+  const nextMode = mp.mode === 'off' ? 'cloud' : mp.mode;
+  mp.setModeAndRoom(nextMode, $('mpRoomInput').value || 'GLOBAL', {
+    plane: S.aircraftId,
+    apt: S.airport ? S.airport.id : 'LSGS',
+    aptName: S.airport ? S.airport.name : 'Sion',
+  });
+  toast(`Joining Room ${mp.room}`, nextMode === 'local' ? 'Local LAN Relay' : 'Global Edge Airspace', 2.2);
+};
+$('mpRoomInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('mpJoinRoomBtn').click(); });
+
+$('mpPrivateBtn').onclick = () => {
+  const code = `${(S.airport ? S.airport.id : 'SKY').slice(0, 4).toUpperCase()}-${Math.floor(10 + Math.random() * 89)}`;
+  $('mpRoomInput').value = code;
+  const nextMode = mp.mode === 'off' ? 'cloud' : mp.mode;
+  mp.setModeAndRoom(nextMode, code, {
+    plane: S.aircraftId,
+    apt: S.airport ? S.airport.id : 'LSGS',
+    aptName: S.airport ? S.airport.name : 'Sion',
+  });
+  toast(`Created Private Room ${code}`, 'Click "Copy Invite Link" to invite friends', 2.8);
+};
+
+$('mpGlobalBtn').onclick = () => {
+  $('mpRoomInput').value = 'GLOBAL';
+  mp.setModeAndRoom(mp.mode === 'off' ? 'cloud' : mp.mode, 'GLOBAL', {
+    plane: S.aircraftId,
+    apt: S.airport ? S.airport.id : 'LSGS',
+    aptName: S.airport ? S.airport.name : 'Sion',
+  });
+  toast('Joined GLOBAL Airspace', '', 1.8);
+};
+
+$('mpInviteBtn').onclick = async () => {
+  const link = mp.buildInviteUrl(S.airport ? S.airport.id : 'LSGS', S.aircraftId);
+  try {
+    await navigator.clipboard.writeText(link);
+    toast('Invite Link Copied!', `Room ${mp.room} · Share URL with your wingman`, 2.8);
+  } catch {
+    toast('Share Room URL', link, 4.2);
+  }
+};
+
+$('mpPeerList').onclick = (e) => {
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  if (b.dataset.act === 'wing') joinWingman(b.dataset.id);
+  else if (b.dataset.act === 'tow') hookBehindPeer(b.dataset.id);
+};
+
+$('mpStartRaceBtn').onclick = () => {
+  if (mp.status !== 'connected') {
+    toast('Connect to Multiplayer first', 'Switch to Global Online or Local LAN to host a shared race', 2.4);
+    return;
+  }
+  if (!xcTask.waypoints.length && S.dep) xcTask.generate(S.dep, S.airport ? S.airport.name : 'Home');
+  mp.startSharedRace(
+    S.airport ? S.airport.id : 'LSGS',
+    S.airport ? S.airport.name : 'Sion',
+    S.geo,
+    S.dep,
+    xcTask.waypoints,
+  );
+};
+$('mpStopRaceBtn').onclick = () => mp.stopSharedRace();
+
+function submitMpChat() {
+  const inp = $('mpChatInput');
+  const txt = inp.value.trim();
+  if (!txt) return;
+  if (mp.sendChat(txt)) inp.value = '';
+  else toast('Radio Offline', 'Connect to Global Online or Local LAN to transmit', 2.0);
+}
+$('mpChatSendBtn').onclick = submitMpChat;
+$('mpChatInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); submitMpChat(); }
+  else if (e.key === 'Escape') { e.currentTarget.blur(); $('mpDrawer').hidden = true; }
+});
+$('mpQuickRow').onclick = (e) => {
+  const b = e.target.closest('button[data-q]');
+  if (b) mp.sendChat(b.dataset.q);
+};
+
+mp.onToast = (m, sub) => toast(m, sub, 2.8);
+mp.onUiChange = () => renderMpUi();
+mp.onChat = (log, latest) => {
+  renderMpChat();
+  if (latest && latest.id !== mp.selfId && $('mpDrawer').hidden) showUnicomBanner(latest);
+};
+mp.onTowEvent = (msg) => {
+  if (msg.action === 'release' && launch.attached && launch.mode === 'mp_aerotow') {
+    mp.towedByTugId = null;
+    launch.release(fm, msg.reason || 'Tow released');
+  }
+};
+mp.onRaceEvent = (kind, data, serverTs) => {
+  if ((kind === 'start' || kind === 'welcome') && data && S.geo) {
+    const delay = serverTs && data.goAt ? Math.max(0, data.goAt - serverTs) : 0;
+    xcTask.loadSharedRace(data, S.geo, delay);
+    if ($('xcBtn')) {
+      $('xcBtn').textContent = 'XC Task: Active';
+      $('xcBtn').classList.add('pill-accent');
+    }
+    if (kind === 'start') {
+      toast(`Shared 30 km XC Race · ${data.siteName}`, `Hosted by ${data.hostCs} · Gate opens in 5s!`, 4.0);
+    }
+  } else if (kind === 'stop') {
+    toast('Shared XC Race Ended', data && data.byCs ? `Stopped by ${data.byCs}` : '', 2.0);
+  }
+  renderMpUi();
+};
+renderMpChat();
+renderMpUi();
+
 function handleKeys() {
   for (const ev of input.takeHardwareEvents()) {
     if (S.mode !== 'fly') continue;
@@ -1193,6 +1607,9 @@ function handleKeys() {
       case 'KeyA': toggleVarioAudio(); break;
       case 'KeyM': toggleThermalHelpers(); break;
       case 'KeyX': toggleXcTask(); break;
+      case 'KeyO': toggleSmoke(); break;
+      case 'Slash': toggleMpDrawer(true); break;
+      case 'Enter': toggleMpDrawer(true); break;
       case 'KeyL':
         if (igc.download()) toast('IGC Flight Log Downloaded', `${igc.records.length} GPS fixes saved (.igc)`, 2.4);
         else toast('Fly a few seconds first', 'IGC recorder logs 1 Hz fixes while flying', 2.0);
@@ -1207,6 +1624,7 @@ function handleKeys() {
       case 'KeyR': place(); toast('Flight restarted', '', 1.4); break;
       case 'KeyP': S.paused = !S.paused; toast(S.paused ? 'Paused' : 'Flying', '', S.paused ? 1e6 : 1); break;
       case 'Escape':
+        if (!$('mpDrawer').hidden) { $('mpDrawer').hidden = true; break; }
         if (!$('hwDrawer').hidden) { $('hwDrawer').hidden = true; break; }
         toMenu();
         break;
@@ -1393,6 +1811,8 @@ function updateHud(dt) {
 
   const bits = [];
   if (S.autoFlight) bits.push('<em>Auto-Flight</em>');
+  if (mp.status === 'connected') bits.push(`<em>${mp.room} · ${mp.peers.size + 1} online</em>`);
+  if (mp.towingGliderCs) bits.push(`<i>Towing ${escHtml(mp.towingGliderCs)}</i>`);
   const xcHud = xcTask.getHudSummary(fm);
   if (xcHud) bits.push(`<em>${xcHud.label}</em>`);
   if (skyLife.flarmAlert) {
@@ -1521,6 +1941,11 @@ function frame(now) {
   frameAvg += (dt * 1000 - frameAvg) * 0.05;
   handleKeys();
   if (toastT > 0) { toastT -= dt; if (toastT <= 0) $('toast').classList.remove('on'); }
+  if (unicomBannerT > 0) { unicomBannerT -= dt; if (unicomBannerT <= 0) $('unicomBanner').hidden = true; }
+  if (!$('mpDrawer').hidden) {
+    mpRosterUiT -= dt;
+    if (mpRosterUiT <= 0) { mpRosterUiT = 0.5; renderMpUi(); }
+  }
   if (!S.terrain || !S.weather || !fm) { renderer.setRenderTarget(null); renderer.clear(); return; }
   const o = fm.out, c = fm.ctl;
   const flying = S.mode === 'fly' && !S.paused;
@@ -1549,8 +1974,13 @@ function frame(now) {
     } else {
       fm.ctl.starter = false;
     }
-    // Off-airport soft-field / tall-grass rolling resistance during sailplane field outlandings
     const poweredNow = !!(S.def && S.def.engine);
+    // When acting as a powered player towplane, feel gentle physical rope drag from the towed player glider
+    if (poweredNow && mp.towingGliderId) {
+      fm.hookStep = () => mp.applyTugHookForce(fm);
+    } else if (poweredNow && fm.hookStep && !launch.attached) {
+      fm.hookStep = null;
+    }
     const offField = !poweredNow && o.onGround && !launch.attached && !isOnRunway(fm.pos[1], fm.pos[0]);
     if (offField && o.gs > 0.5) {
       fm.ctl.brakeL = Math.max(fm.ctl.brakeL, 0.28);
@@ -1647,6 +2077,15 @@ function frame(now) {
   thermalVis.update(cam, activeThermals, S.elapsed, shade, atm.night);
   skyLife.update(S.paused ? 0 : dt, cam, fm, activeThermals, air, S.terrain, S.geo);
   xcTask.update(S.paused ? 0 : dt, cam, fm, glide.te, S.terrain);
+  mp.update(dt, { fm, geo: S.geo, cam, S, night: atm.night, illum, time: now / 1000, skyLife });
+  if (flying && mp.activeRace && xcTask.enabled) {
+    raceReportT -= dt;
+    if (raceReportT <= 0) {
+      raceReportT = 2.0;
+      const sum = xcTask.getHudSummary(fm);
+      if (sum) mp.sendRaceProgress(xcTask.activeIdx, sum.remKm || 0, sum.speedKmh || 0, sum.finishedMs || 0);
+    }
+  }
 
   // Precipitation & canopy water droplets
   const w = air.out;
@@ -1718,8 +2157,8 @@ function frame(now) {
       distance = THREE.MathUtils.clamp(45 / d, 0.04, 1);
     } else S.lastDist = null;
     sound.setLevel(S.paused ? 0 : 0.9);
-    // Piston engine + propeller synthesis (player GA aircraft or Robin DR400 aerotow tug ahead)
-    const tugAudible = !powered && launch.attached && launch.mode === 'aerotow' ? 0.24 : 0;
+    // Piston engine + propeller synthesis (player GA aircraft or AI/Player aerotow tug ahead)
+    const tugAudible = !powered && launch.attached && (launch.mode === 'aerotow' || launch.mode === 'mp_aerotow') ? 0.24 : 0;
     const nCyl = powered && S.def.engine.gross > 700 ? 6 : 4;
     const nBlades = powered && S.def.prop && S.def.prop.blades ? S.def.prop.blades : 2;
     sound.update({
@@ -1787,9 +2226,17 @@ function frame(now) {
 resize();
 loadRunwayData();
 loadNavaids().then((raw) => nav.setData(raw)).catch(() => {});
-const urlPlane = new URLSearchParams(location.search).get('plane');
+const urlParams = new URLSearchParams(location.search);
+const urlPlane = urlParams.get('plane');
+const urlApt = urlParams.get('apt');
 setAircraft(urlPlane && AIRCRAFT[urlPlane] ? urlPlane : DEFAULT_AIRCRAFT);
-setAirport('LSGS');
+setAirport(urlApt || 'LSGS').then(() => {
+  mp.connect({
+    plane: S.aircraftId,
+    apt: S.airport ? S.airport.id : 'LSGS',
+    aptName: S.airport ? S.airport.name : 'Sion',
+  });
+});
 requestAnimationFrame(tick);
 
 function advance(seconds, fps = 30) {
@@ -1807,6 +2254,7 @@ function bench(n = 20) {
 }
 window.sim = {
   advance, bench, applyTime, RECORD, toast, aircraft, cockpit, sound, fm, ap, systems, coupler, nav,
-  thermals, thermalVis, skyLife, igc, launch, glide, hw, googleTiles, activateWorldLayer,
+  thermals, thermalVis, skyLife, igc, launch, glide, hw, mp, googleTiles, activateWorldLayer,
   setAircraft, AIRCRAFT, S, air, cam, input, clouds, pipeline, renderer, place, startFlight, setAirport, setWeather,
+  joinWingman, hookBehindPeer, toggleSmoke,
 };

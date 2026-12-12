@@ -1,0 +1,12 @@
+.git
+.gitignore
+.DS_Store
+local-secrets.json
+local-secrets.example.json
+worker/
+wrangler.jsonc
+package.json
+test/
+tools/
+panel/panel_server.py
+firmware/

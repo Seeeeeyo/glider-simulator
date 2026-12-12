@@ -595,8 +595,7 @@ export function buildAircraft(def = C172S) {
     group, parts, lights, glass, rainGlass, lining, exterior, eye: eyePos,
     get glbLoaded() { return !!glbRig; },
     setInsideView(inCockpit, canopyOnly) {
-      const hideShell = canopyOnly || (inCockpit && !!def.engine);
-      for (const m of exterior) m.visible = !hideShell;
+      for (const m of exterior) m.visible = !inCockpit;
       lining.visible = inCockpit && !canopyOnly && !glbRig;
       if (glbRig) {
         if (glbRig.pilot) glbRig.pilot.visible = !inCockpit;

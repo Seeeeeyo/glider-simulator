@@ -77,6 +77,28 @@ export class XcTask {
     this._lastHdg = null;
   }
 
+  // Load a synchronized multiplayer room XC race from global (lat, lon) turnpoints
+  loadSharedRace(race, geo, delayMs = 0) {
+    if (!race || !geo || !Array.isArray(race.waypoints) || race.waypoints.length < 2) return;
+    this.waypoints = race.waypoints.map((w) => {
+      const loc = geo.toLocal(w.lat, w.lon);
+      return { name: w.name || 'TP', e: loc.e, n: loc.n, r: w.r || 500 };
+    });
+    this.activeIdx = 0;
+    this.startedAt = performance.now() + Math.max(0, delayMs);
+    this.finishedAt = null;
+    this.completedDistM = 0;
+    let tot = 0;
+    const orig = geo.toLocal(race.lat0 ?? geo.lat0, race.lon0 ?? geo.lon0);
+    let prev = orig;
+    for (const wp of this.waypoints) {
+      tot += Math.hypot(wp.e - prev.e, wp.n - prev.n);
+      prev = wp;
+    }
+    this.totalDistM = Math.max(1000, tot);
+    this.enabled = true;
+  }
+
   toggle() {
     this.enabled = !this.enabled;
     if (!this.enabled) {
@@ -159,13 +181,25 @@ export class XcTask {
 
   getHudSummary(fm) {
     if (!this.enabled || !this.waypoints.length || !fm) return null;
+    const now = performance.now();
+    if (this.startedAt && now < this.startedAt) {
+      return { label: `XC Start in ${Math.ceil((this.startedAt - now) / 1000)}s`, remKm: this.totalDistM / 1000, speedKmh: 0 };
+    }
     if (this.finishedAt) {
       const hrs = Math.max(0.001, (this.finishedAt - (this.startedAt || this.finishedAt)) / 3600000);
-      return { label: `Task Done · ${Math.round((this.totalDistM / 1000) / hrs)} km/h` };
+      const spd = Math.round((this.totalDistM / 1000) / hrs);
+      return { label: `Task Done · ${spd} km/h`, remKm: 0, speedKmh: spd, finishedMs: Math.round(this.finishedAt - (this.startedAt || this.finishedAt)) };
     }
     const wp = this.waypoints[this.activeIdx];
-    const distKm = (Math.hypot(wp.e - fm.pos[1], wp.n - fm.pos[0]) / 1000).toFixed(1);
-    return { label: `${wp.name} ${distKm}km` };
+    const curLegM = Math.hypot(wp.e - fm.pos[1], wp.n - fm.pos[0]);
+    let remM = curLegM;
+    for (let i = this.activeIdx + 1; i < this.waypoints.length; i++) {
+      remM += Math.hypot(this.waypoints[i].e - this.waypoints[i - 1].e, this.waypoints[i].n - this.waypoints[i - 1].n);
+    }
+    const elapsedHrs = this.startedAt ? Math.max(0.002, (now - this.startedAt) / 3600000) : 0.01;
+    const flownKm = Math.max(0, (this.totalDistM - remM) / 1000);
+    const speedKmh = Math.round(flownKm / elapsedHrs);
+    return { label: `${wp.name} ${(curLegM / 1000).toFixed(1)}km`, remKm: +(remM / 1000).toFixed(1), speedKmh };
   }
 
   dispose() {

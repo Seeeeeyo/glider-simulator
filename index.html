@@ -101,6 +101,7 @@
 
     <div class="launch-actions">
       <button id="fly" type="button">Launch Flight</button>
+      <button id="menuMpBtn" class="ghost-btn live-on" type="button" title="Join global multiplayer sky, private rooms, player aerotow &amp; Unicom radio">● Online Sky</button>
       <button id="liveRealBtn" class="ghost-btn" type="button" title="Use real-time weather, winds aloft, thermals &amp; local sun at this location">● Live Reality</button>
       <a class="ghost-btn" href="planes/" style="text-decoration:none">3D Hangar</a>
       <button id="menuHwBtn" class="ghost-btn" type="button">Controls &amp; iPad</button>
@@ -121,8 +122,12 @@
 
 <div id="toast" role="status" aria-live="polite"></div>
 
+<div id="unicomBanner" hidden></div>
+
 <div id="flightBar" hidden>
   <button id="towBtn" class="pill-accent" type="button" hidden>Release Tow</button>
+  <button id="mpBtn" class="pill-online" type="button" title="Multiplayer lobby, live sky roster, player aerotow &amp; Unicom 122.80 chat (/)">● Online: 1</button>
+  <button id="smokeBtn" type="button" title="Toggle wingtip / aerobatic smoke trail (O)">Smoke: Off</button>
   <button id="autoBtn" type="button" title="Toggle hands-free scenic Auto-Flight (Z)">Auto-Flight: Off</button>
   <button id="xcBtn" type="button" title="Toggle 30 km XC FAI Triangle racing task (X)">XC Task: Off</button>
   <button id="viewBtn" type="button" title="Switch view (1: 3D Cockpit, 2: Canopy-Only for iPad, 3: Chase, 4: Fly-By)">View: 3D Cockpit</button>
@@ -131,6 +136,82 @@
   <button id="faultsBtn" type="button">Faults</button>
   <button id="keysBtn" type="button">Keys</button>
 </div>
+
+<aside id="mpDrawer" aria-label="Multiplayer airspace and Unicom radio" hidden>
+  <div class="drawer-head">
+    <h2>Multiplayer Airspace &amp; Unicom</h2>
+    <button id="mpClose" class="close-btn" type="button" aria-label="Close multiplayer">Close</button>
+  </div>
+
+  <div class="hw-section">
+    <div class="hw-row-between">
+      <strong>Server &amp; Room Link</strong>
+      <span id="mpStatusBadge" class="status-pill">Connecting…</span>
+    </div>
+    <div class="seg" id="mpModeSeg">
+      <button type="button" data-m="cloud" class="on">Global Online</button>
+      <button type="button" data-m="local">Local LAN</button>
+      <button type="button" data-m="off">Offline Solo</button>
+    </div>
+    <div class="mp-form-grid">
+      <label class="ctrl-item">
+        <span>Callsign</span>
+        <input id="mpCallsign" class="mp-input" maxlength="14" spellcheck="false" autocomplete="off" placeholder="HB-412">
+      </label>
+      <label class="ctrl-item">
+        <span>Room Code</span>
+        <div class="mp-inline">
+          <input id="mpRoomInput" class="mp-input" maxlength="24" spellcheck="false" autocomplete="off" placeholder="GLOBAL">
+          <button id="mpJoinRoomBtn" class="small-btn accent-btn" type="button">Join</button>
+        </div>
+      </label>
+    </div>
+    <div class="hw-actions">
+      <button id="mpInviteBtn" class="small-btn" type="button">Copy Invite Link</button>
+      <button id="mpPrivateBtn" class="small-btn" type="button">New Private Room</button>
+      <button id="mpGlobalBtn" class="small-btn" type="button">Global Sky</button>
+    </div>
+  </div>
+
+  <div class="hw-section">
+    <div class="hw-row-between">
+      <strong>Live Pilots in Room (<span id="mpCountText">1</span>)</strong>
+      <span id="mpPingText" class="hw-sub">—</span>
+    </div>
+    <div id="mpPeerList" class="mp-peer-list"></div>
+  </div>
+
+  <div class="hw-section">
+    <div class="hw-row-between">
+      <strong>Shared XC Race &amp; Formation</strong>
+      <span id="mpRaceBadge" class="status-pill">Idle</span>
+    </div>
+    <div class="hw-actions">
+      <button id="mpStartRaceBtn" class="small-btn accent-btn" type="button">Start Room 30 km XC Race</button>
+      <button id="mpStopRaceBtn" class="small-btn" type="button" hidden>Stop Race</button>
+      <button id="mpDrawerSmokeBtn" class="small-btn" type="button">Smoke Trail (O): Off</button>
+    </div>
+    <div id="mpRaceBoard" class="mp-race-board" hidden></div>
+  </div>
+
+  <div class="hw-section">
+    <div class="hw-row-between">
+      <strong>Unicom Radio · 122.80 MHz</strong>
+      <span class="hw-sub">Press <code>/</code> in flight</span>
+    </div>
+    <div id="mpChatList" class="mp-chat-list"></div>
+    <div class="mp-quick-row" id="mpQuickRow">
+      <button type="button" class="btn-chip mp-qbtn" data-q="Thermalling strong lift here!">Thermalling!</button>
+      <button type="button" class="btn-chip mp-qbtn" data-q="Ready for aerotow on the runway">Ready for Tow</button>
+      <button type="button" class="btn-chip mp-qbtn" data-q="Forming up on your right wing">On Your Wing</button>
+      <button type="button" class="btn-chip mp-qbtn" data-q="Traffic on final, full stop">Final Approach</button>
+    </div>
+    <div class="key-bar">
+      <input id="mpChatInput" class="mp-input" maxlength="180" placeholder="Transmit on Unicom 122.80…" autocomplete="off">
+      <button id="mpChatSendBtn" class="small-btn accent-btn" type="button">Send</button>
+    </div>
+  </div>
+</aside>
 
 <aside id="hwDrawer" aria-label="Cockpit hardware and iPad panel setup" hidden>
   <div class="drawer-head">

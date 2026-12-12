@@ -420,18 +420,20 @@ class XCComputer {
         const tr = d.traffic[i];
         const [px, py] = toMap(tr.e - d.e, tr.n - d.n);
         if (px < 6 || px > W - 6 || py < 46 || py > H - 48) continue;
-        const col = tr.threat >= 2 ? '#ff3b30' : tr.threat === 1 ? '#ffb300' : '#40d8ff';
+        const col = tr.threat >= 2 ? '#ff3b30' : tr.threat === 1 ? '#ffb300' : (tr.isPlayer ? '#ff7b47' : '#40d8ff');
         x.save();
         x.translate(px, py);
         x.rotate((tr.hdg || 0) - (d.heading || 0));
         x.fillStyle = col;
+        const sz = tr.isPlayer ? 1.25 : 1.0;
         x.beginPath();
-        x.moveTo(0, -6); x.lineTo(4.5, 5); x.lineTo(0, 2.5); x.lineTo(-4.5, 5);
+        x.moveTo(0, -6 * sz); x.lineTo(4.5 * sz, 5 * sz); x.lineTo(0, 2.5 * sz); x.lineTo(-4.5 * sz, 5 * sz);
         x.closePath(); x.fill();
         x.restore();
         const dAlt = Math.round(tr.dV || 0);
         x.fillStyle = col;
-        x.fillText(`${dAlt >= 0 ? '+' : ''}${dAlt}`, px + 6, py + 3);
+        const tag = tr.isPlayer ? `${String(tr.id || '').slice(0, 6)} ${dAlt >= 0 ? '+' : ''}${dAlt}` : `${dAlt >= 0 ? '+' : ''}${dAlt}`;
+        x.fillText(tag, px + 7, py + 3);
       }
     }
 

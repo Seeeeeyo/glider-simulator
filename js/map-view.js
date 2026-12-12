@@ -18,7 +18,8 @@ export const MAP_LAYERS = {
   dark: {
     id: 'dark',
     label: 'Chart',
-    url: 'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+    url: 'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+    overlayUrl: 'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
     maxZoom: 16,
     scrim: 0.0,
   },
@@ -535,8 +536,8 @@ export class AirspaceMap {
     }
   }
 
-  _getTile(layer, z, x, y) {
-    const key = `${layer.id}/${z}/${x}/${y}`;
+  _getTile(keyPrefix, urlTemplate, z, x, y) {
+    const key = `${keyPrefix}/${z}/${x}/${y}`;
     let entry = this.tiles.get(key);
     if (entry) {
       // Refresh LRU order
@@ -549,7 +550,7 @@ export class AirspaceMap {
     entry = { img, loaded: false, failed: false };
     img.onload = () => { entry.loaded = true; };
     img.onerror = () => { entry.failed = true; };
-    img.src = layer.url.replace('{z}', z).replace('{x}', x).replace('{y}', y);
+    img.src = urlTemplate.replace('{z}', z).replace('{x}', x).replace('{y}', y);
     this.tiles.set(key, entry);
     if (this.tiles.size > this.maxTiles) {
       const oldest = this.tiles.keys().next().value;
@@ -604,11 +605,17 @@ export class AirspaceMap {
     for (let ty = minTy; ty <= maxTy; ty++) {
       for (let tx = minTx; tx <= maxTx; tx++) {
         const wrapX = ((tx % tileCount) + tileCount) % tileCount;
-        const entry = this._getTile(layer, zInt, wrapX, ty);
+        const entry = this._getTile(layer.id, layer.url, zInt, wrapX, ty);
         const sx = w * 0.5 + (tx - cm.x * tileCount) * tilePx;
         const sy = h * 0.5 + (ty - cm.y * tileCount) * tilePx;
         if (entry.loaded) {
           ctx.drawImage(entry.img, sx, sy, tilePx + 0.6, tilePx + 0.6);
+        }
+        if (layer.overlayUrl) {
+          const ov = this._getTile(`${layer.id}-ref`, layer.overlayUrl, zInt, wrapX, ty);
+          if (ov.loaded) {
+            ctx.drawImage(ov.img, sx, sy, tilePx + 0.6, tilePx + 0.6);
+          }
         }
       }
     }

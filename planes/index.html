@@ -273,7 +273,8 @@ function applyControls() {
   const g = Number($('sG').value);
   const powered = !!(curDef && curDef.engine);
   $('vAf').textContent = powered ? `${Math.round(af * (curDef.engine.rpmMax || 2700))} rpm` : `${Math.round(af * 100)}%`;
-  const maxFlap = curDef && curDef.wing.flap ? curDef.wing.flap.max : 30;
+  const fObj = curDef && curDef.wing.flap;
+  const maxFlap = fObj ? (fObj.max ?? (fObj.detents ? fObj.detents[fObj.detents.length - 1] : 30)) : 30;
   $('vFlap').textContent = `${Math.round(flap * maxFlap)}°`;
   $('vAil').textContent = `${Math.round(ail * 24)}°`;
   $('vElev').textContent = `${Math.round(elev * 22)}°`;

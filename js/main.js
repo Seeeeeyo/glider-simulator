@@ -23,6 +23,8 @@ import { XcTask } from './xc-task.js';
 import { HardwareBridge } from './hardware.js';
 import { GooglePhotorealisticTiles, getSavedGoogleKey, saveGoogleKey, isGoogleKeyCleared } from './google-tiles.js';
 import { MultiplayerClient } from './multiplayer.js';
+import { WorldEnhancer3D } from './airport-3d.js';
+import { registerWorldServiceWorker, worldCacheStats, countCachedTiles, clearAllWorldCaches } from './world-cache.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -70,6 +72,7 @@ const thermals = new ThermalField();
 air.thermals = thermals;
 const thermalVis = new ThermalVisuals(world);
 const skyLife = new SkyLife(world);
+const worldEnhancer = new WorldEnhancer3D(world);
 const xcTask = new XcTask(world);
 const igc = new IgcLogger();
 const launch = new LaunchSystem(world);
@@ -511,8 +514,15 @@ $('googleClearBtn').onclick = () => {
   saveGoogleKey('');
   $('googleKeyInput').value = '';
   activateWorldLayer('esri');
-  toast('API key cleared', 'Using keyless Esri Satellite HD + 3D DEM', 2.0);
+  toast('API key cleared', 'Using keyless Esri Satellite HD + Procedural 3D World', 2.0);
 };
+if ($('clearWorldCacheBtn')) {
+  $('clearWorldCacheBtn').onclick = async () => {
+    await clearAllWorldCaches();
+    cachedDiskCounts = { g3d: 0, open: 0, total: 0 };
+    toast('Disk Tile Cache Cleared', 'Cached 3D DEM, satellite & Google 3D tiles removed', 2.2);
+  };
+}
 
 for (const seg of document.querySelectorAll('.seg')) {
   seg.onclick = (e) => {
@@ -843,6 +853,7 @@ async function setAirport(query) {
   S.scenery = new Scenery(world, S.geo, S.terrain, renderer);
   S.lights = new RunwayLights(S.runways);
   world.add(S.lights.points);
+  worldEnhancer.setAirport(a, S.runways, S.terrain);
   $('airportName').textContent = a.name;
   $('airportId').textContent = a.where || a.id;
   await setWeather(S.weatherMode);
@@ -876,6 +887,7 @@ function checkCrossCountryRecenter() {
   S.scenery = new Scenery(world, S.geo, S.terrain, renderer);
   S.lights = new RunwayLights(S.runways);
   world.add(S.lights.points);
+  worldEnhancer.setAirport(S.airport, S.runways, S.terrain);
 }
 
 async function setWeather(mode) {
@@ -1824,7 +1836,10 @@ function updateHud(dt) {
   bits.push(`AGL ${aglVal}${metric ? 'm' : 'ft'}`);
   if (powered) {
     bits.push(`<em>THR ${Math.round(c.throttle * 100)}%</em>`);
-    if (S.def.wing.flap && o.flapPos > 0.03) bits.push(`Flaps ${Math.round(o.flapPos * S.def.wing.flap.max)}°`);
+    if (S.def.wing.flap && o.flapPos > 0.03) {
+      const fMax = S.def.wing.flap.max ?? (S.def.wing.flap.detents ? S.def.wing.flap.detents[S.def.wing.flap.detents.length - 1] : 30);
+      bits.push(`Flaps ${Math.round(o.flapPos * fMax)}°`);
+    }
     bits.push(`Fuel ${Math.round(fm.fuel)}kg`);
     if (!o.firing && o.rpm < 300) bits.push('<i>Engine Stopped (E)</i>');
   } else {
@@ -1844,6 +1859,8 @@ function updateHud(dt) {
   bits.push(`${fps} FPS`);
   $('hState').innerHTML = bits.join(' · ');
 }
+
+let cachedDiskCounts = { g3d: 0, open: 0, total: 0 }, cachePollT = 0;
 
 function updateHardwareDrawer(dt) {
   if ($('hwDrawer').hidden) return;
@@ -1901,16 +1918,27 @@ function updateHardwareDrawer(dt) {
   const gBadge = $('googleBadge');
   if (googleTiles.enabled) {
     const live3d = googleTiles.hasVisibleTiles;
-    gBadge.textContent = live3d ? `Streaming 3D · Session #${googleTiles.rootSessionsUsed}` : 'Connecting 3D…';
+    const sessLbl = worldCacheStats.sessionReused ? 'Reused 3h Session' : `Session #${googleTiles.rootSessionsUsed}`;
+    gBadge.textContent = live3d ? `Streaming 3D · ${sessLbl}` : 'Connecting 3D…';
     gBadge.className = live3d ? 'status-pill ok' : 'status-pill';
-    $('googleQuotaInfo').textContent = `${googleTiles.rootSessionsUsed} of 1,000 monthly free root sessions used in this tab — reused across all flights & airports.`;
+    $('googleQuotaInfo').textContent = `${googleTiles.rootSessionsUsed} new root session(s) used this visit — 3h session + SSD cache persists across page reloads.`;
   } else if (googleTiles.status === 'error') {
     gBadge.textContent = 'Key / API Error';
     gBadge.className = 'status-pill';
     $('googleQuotaInfo').textContent = googleTiles.errorMsg;
   } else {
-    gBadge.textContent = googleTiles.rootSessionsUsed > 0 ? `Paused (Session #${googleTiles.rootSessionsUsed} cached)` : 'Keyless Satellite HD';
-    gBadge.className = 'status-pill';
+    gBadge.textContent = 'Procedural 3D + Satellite HD';
+    gBadge.className = 'status-pill ok';
+  }
+
+  cachePollT -= dt;
+  if (cachePollT <= 0 && $('worldCacheInfo')) {
+    cachePollT = 1.5;
+    countCachedTiles().then((c) => {
+      cachedDiskCounts = c;
+      const hits = worldCacheStats.g3dHits + worldCacheStats.openHits;
+      if ($('worldCacheInfo')) $('worldCacheInfo').textContent = `SSD Cache: ${c.total} tiles stored · ${hits} instant disk hits`;
+    }).catch(() => {});
   }
 }
 
@@ -2059,6 +2087,7 @@ function frame(now) {
   const overcast = under * THREE.MathUtils.smoothstep(low.cover, 0.6, 1.0);
   const atm = updateAtmosphere({ sun, visibility: S.weather.vis, camAlt: Math.max(cam.u, 0), overcast });
   thermals.setSun(atm.lightDir);
+  worldEnhancer.update(S.paused ? 0 : dt, cam, S.terrain, googleTiles.enabled && googleTiles.hasVisibleTiles, atm.night);
   if (flying) igc.tick(dt, S.geo, fm, date);
   const shade = 1 - 0.78 * Math.pow(low.cover, 1.5) * under;
   sunLight.color.copy(atm.sunLight); sunLight.intensity = Math.PI * shade * 1.05;
@@ -2114,8 +2143,9 @@ function frame(now) {
   const reqGlideM = homeDistM / Math.max(8, polarLd * 0.85);
   const arrivalM = o.alt - (S.airport.elev + reqGlideM);
   const windNow = air.meanWind(o.alt);
+  const flapMaxDeg = S.def.wing.flap ? (S.def.wing.flap.max ?? (S.def.wing.flap.detents ? S.def.wing.flap.detents[S.def.wing.flap.detents.length - 1] : 30)) : 30;
   const cfgLabel = powered
-    ? (S.def.wing.flap && o.flapPos > 0.03 ? `FLP ${Math.round(o.flapPos * S.def.wing.flap.max)}°` : `THR ${Math.round(c.throttle * 100)}%`)
+    ? (S.def.wing.flap && o.flapPos > 0.03 ? `FLP ${Math.round(o.flapPos * flapMaxDeg)}°` : `THR ${Math.round(c.throttle * 100)}%`)
     : (c.spoiler > 0.05 ? `BRK ${Math.round(c.spoiler * 100)}` : (S.def.wing.flap ? `FLP ${Math.round(o.flapPos * 14)}°` : 'CLEAN'));
 
   cockpit.update(dt, fm, {
@@ -2223,6 +2253,7 @@ function frame(now) {
   }
 }
 
+registerWorldServiceWorker();
 resize();
 loadRunwayData();
 loadNavaids().then((raw) => nav.setData(raw)).catch(() => {});
@@ -2254,7 +2285,7 @@ function bench(n = 20) {
 }
 window.sim = {
   advance, bench, applyTime, RECORD, toast, aircraft, cockpit, sound, fm, ap, systems, coupler, nav,
-  thermals, thermalVis, skyLife, igc, launch, glide, hw, mp, googleTiles, activateWorldLayer,
+  thermals, thermalVis, skyLife, worldEnhancer, worldCacheStats, igc, launch, glide, hw, mp, googleTiles, activateWorldLayer,
   setAircraft, AIRCRAFT, S, air, cam, input, clouds, pipeline, renderer, place, startFlight, setAirport, setWeather,
   joinWingman, hookBehindPeer, toggleSmoke,
 };

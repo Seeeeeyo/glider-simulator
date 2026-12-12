@@ -1,0 +1,76 @@
+// Lockheed Martin F-22A Raptor (2x Pratt & Whitney F119-PW-100 with 2D Pitch Thrust Vectoring).
+//
+// Fifth-generation stealth air dominance fighter:
+//   Span 13.56 m, huge 78.04 sq m (840 sq ft) clipped-diamond wing, length 18.92 m,
+//   stealth chined forebody, 28-deg outward-canted twin all-moving/rudder fins,
+//   twin P&W F119-PW-100 turbofans: 2 x 116 kN = 232 kN dry military (Mach 1.6+ supercruise without AB!)
+//   and 2 x 156 kN = 312 kN full afterburner, +-20 deg 2D pitch thrust-vectoring nozzles.
+export default {
+  id: 'f22', name: 'F-22A Raptor', role: '5th-Gen Stealth · Supercruise · TVC', power: '312 kN AB · Mach 2.2',
+  mass: { empty: 19700, max: 34000, payload: 220, fuel: 6200, fuelMax: 8200 },
+  inertia: { Ixx: 54000, Iyy: 288000, Izz: 328000 },
+  machCrit: 0.92,
+  waveDrag: 1.05,
+  speedbrake: { cda: 1.55 },
+  fbw: { maxG: 9.2, minG: -3.2, qRef: 22000, pitchDamper: 0.38, rollDamper: 0.15, yawDamper: 0.62, yawBeta: 0.90 },
+  wing: {
+    span: 13.56, area: 78.04, x: -0.18, z: -0.22, strips: 40,
+    chord: [[0, 8.40], [2.40, 6.60], [6.78, 1.28]],
+    twist: [[0, 0.4], [6.78, -1.4]],
+    dihedral: -3.2, dihedralEff: 0.8,
+    section: { slope: 0.85, alpha0: -0.4, clmax: [1.68, 1.52], clmin: 1.28, sep: 0.45, cd0: 0.0058, k: 0.014, clmd: 0.06, cm0: -0.008 },
+    flap: { y0: 1.45, y1: 4.25, dAlpha0: 13, dClmax: 0.62, dCd: 0.046, dCm: 0.06, time: 2.5, detents: [0, 30], max: 30 },
+    aileron: { y0: 4.28, y1: 6.45, tau: 0.52, up: 24, down: 24 },
+  },
+  htail: { xLE: -6.55, sweep: 1.25, z: -0.10, halfSpan: 4.42, chord: [3.10, 0.65], area: 12.60, incidence: 0, e: 0.84, slope: 0.84, clmax: 1.40, tau: 1.0 },
+  fin: { xLE: -5.10, sweep: 1.15, h0: 0.22, h1: 3.10, chord: [3.35, 0.95], area: 16.50, twin: 1.68, cant: 28, a: 2.35, clmax: 1.32, tau: 0.55 },
+  controls: { elevUp: 26, elevDown: 26, trim: 10, rudder: 30 },
+  cockpit: { controls: 'sidestick', jet: true, singleSeat: true },
+  body: {
+    stations: [[7.4, 2.2, 0.72, 1.15], [5.0, 2.2, 1.35, 1.85], [2.4, 2.2, 1.55, 2.55], [0.0, 2.2, 1.48, 2.65], [-2.4, 2.2, 1.40, 2.50], [-4.8, 2.2, 1.28, 2.25], [-6.8, 1.8, 1.10, 1.95], [-8.2, 1.2, 0.88, 1.75]],
+    munkYaw: 7.2, munkPitch: 6.0, cda: 0.42,
+  },
+  parts: [
+    { r: [3.7, 0, 1.42], cda: 0.24, gear: true },
+    { r: [-1.15, -1.62, 1.42], cda: 0.30, gear: true },
+    { r: [-1.15, 1.62, 1.42], cda: 0.30, gear: true },
+  ],
+  gear: {
+    retractable: true, time: 4.2, rest: 1.72, restPitch: 0.024, maxSink: 5.8, maxLoadG: 4.2,
+    contacts: [
+      { name: 'nose', r: [3.85, 0, 1.82], k: 380000, c: 46000, wheel: true, steer: 1, retract: true },
+      { name: 'left', r: [-1.15, -1.64, 1.75], k: 740000, c: 84000, wheel: true, brake: 'L', retract: true },
+      { name: 'right', r: [-1.15, 1.64, 1.75], k: 740000, c: 84000, wheel: true, brake: 'R', retract: true },
+      { name: 'belly', r: [0.5, 0, 0.86], k: 650000, c: 65000 },
+      { name: 'tail', r: [-8.0, 0, 0.65], k: 550000, c: 55000 },
+      { name: 'tipL', r: [-0.8, -6.78, 0.16], k: 380000, c: 38000 },
+      { name: 'tipR', r: [-0.8, 6.78, 0.16], k: 380000, c: 38000 },
+      { name: 'fin', r: [-6.4, 0, -2.95], k: 380000, c: 38000 },
+    ],
+  },
+  engine: {
+    jet: true,
+    thrustMil: 232000,
+    thrustAb: 312000,
+    abStart: 0.84,
+    spoolTau: 0.72,
+    idleRpm: 62,
+    rpmMax: 100,
+    idleFrac: 0.026,
+    tsfcMil: 2.05e-5,
+    tsfcAb: 5.20e-5,
+    machMax: 2.25,
+    ramGain: 0.40,
+    vectorPitch: 20,
+    nozzleX: -7.90,
+    nozzles: [[-7.95, -0.70, 0.0, 0.46], [-7.95, 0.70, 0.0, 0.46]],
+  },
+  prop: null,
+  limits: { vne: 800, vno: 700, vfe: 250, vs0: 108, vs1: 120 },
+  handbook: {
+    source: 'USAF F-22A Raptor Performance Fact Sheet & Flight Test Overview',
+    handlingKias: 340,
+    takeoff: { flaps: 1.0, rotateKias: 132, vr: 132 },
+    landing: { kias: 130, flaps: 1.0 },
+  },
+};

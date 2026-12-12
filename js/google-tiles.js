@@ -24,6 +24,12 @@ import {
 } from '../vendor/tiles-3d.module.js';
 import { atmoUniforms, ATMO_GLSL } from './atmo.js';
 import { cloudUniforms, CLOUD_COVER_GLSL } from './clouds.js';
+import {
+  loadSavedGoogleSession,
+  clearGoogleSessionCache,
+  cachedGoogleTileFetch,
+  worldCacheStats,
+} from './world-cache.js';
 
 const DEG2RAD = Math.PI / 180;
 const WGS84_A = 6378137.0;
@@ -396,17 +402,27 @@ export class GooglePhotorealisticTiles {
     }
 
     const tiles = new TilesRenderer();
-    tiles.registerPlugin(new GoogleCloudAuthPlugin({
+    const authPlugin = new GoogleCloudAuthPlugin({
       apiToken: apiKey,
       autoRefreshToken: true,
       useRecommendedSettings: true,
-    }));
+    });
+    const savedSess = loadSavedGoogleSession(apiKey);
+    if (savedSess && savedSess.session) {
+      authPlugin.auth.sessionToken = savedSess.session;
+      authPlugin.auth._cachedRootJson = savedSess.rootJson || null;
+      worldCacheStats.sessionReused = true;
+    } else {
+      this.rootSessionsUsed++;
+    }
+    authPlugin.fetchData = (url, options) => cachedGoogleTileFetch(authPlugin.auth, url, options);
+    tiles.registerPlugin(authPlugin);
     tiles.registerPlugin(new GLTFExtensionsPlugin({
       dracoLoader: this._draco,
       autoDispose: false,
     }));
     this._unloadPlugin = new UnloadTilesPlugin({
-      delay: 8000,
+      delay: 20000,
       bytesTarget: this.quality.cacheBytes,
     });
     tiles.registerPlugin(this._unloadPlugin);
@@ -425,6 +441,7 @@ export class GooglePhotorealisticTiles {
       const code = ev && ev.error && (ev.error.status || ev.error.code);
       const msg = (ev && ev.error && ev.error.message) || String(code || 'Request failed');
       if (code === 400 || code === 401 || code === 403 || code === 429 || /root\.json|key|auth|quota|403|400|429/i.test(msg + ' ' + (ev.url || ''))) {
+        clearGoogleSessionCache().catch(() => {});
         this.status = 'error';
         this.errorMsg = code === 429
           ? 'Google 3D Tiles quota cap reached — switched to keyless Satellite HD.'
@@ -438,7 +455,6 @@ export class GooglePhotorealisticTiles {
     this.group.add(tiles.group);
     this.tiles = tiles;
     this._activeKey = apiKey;
-    this.rootSessionsUsed++;
   }
 
   _patchModel(scene) {

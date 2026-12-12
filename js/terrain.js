@@ -7,6 +7,7 @@ import { atmoUniforms, ATMO_GLSL } from './atmo.js';
 import { cloudUniforms, CLOUD_COVER_GLSL } from './clouds.js';
 import { live, imageryResult } from './config.js';
 import { RunwayPaint, RUNWAY_GLSL } from './runway-paint.js';
+import { cachedOpenFetch } from './world-cache.js';
 
 const N = 36, VPR = N + 1;
 const ROOT_Z = 7, MAX_Z = 17, DEM_MAX_Z = 14, DEM_LAG = 0;
@@ -103,7 +104,7 @@ vec3 water(vec3 dir, vec2 xz, float shade, vec3 body, float foot) {
   return body * (uSunLight * ndl * shade * (1.0 - fres) + uAmbient) + sky * fres + uSunLight * shade * glint;
 }
 void main() {
-  vec3 albedo = texture2D(map, vUv).rgb;
+  vec3 albedo = texture2D(map, vUv, -0.35).rgb;
   float dist = length(vRel);
   vec3 dir = vRel / dist;
   float wet = smoothstep(0.30, 0.70, texture2D(uWater, vUv * uWaterUV.xy + uWaterUV.zw).r);
@@ -117,29 +118,61 @@ void main() {
   vec2 gx = dFdx(xz), gy = dFdy(xz);
   float rwy = paintRunway(xz, gx, gy, max(max(length(gx), length(gy)), 0.004), albedo);
   wet *= 1.0 - rwy;
-  // Full un-flattened terrain normal + subtle multi-scale micro-relief so slopes, ridges, and ground read crisply
+  // Full un-flattened terrain normal + triplanar 3D cliff strata & Alpine snowfields
   float foot = max(length(fwidth(vRel.xz)), 0.004);
   vec3 baseN = normalize(vN);
   vec3 n = baseN;
   float landMask = (1.0 - wet) * (1.0 - rwy);
   float grain = 0.0;
-  if (landMask > 0.01 && dist < 24000.0) {
-    float slope = 1.0 - clamp(baseN.y, 0.0, 1.0);
-    // Medium-scale rocky/ridge relief (~28 m) + fine close-up ground micro-texture (~4.5 m)
-    float wMed = smoothstep(24.0, 3.0, foot) * (0.28 + 0.55 * smoothstep(0.05, 0.38, slope));
-    float wFine = smoothstep(3.5, 0.4, foot) * 0.22;
-    vec2 dN = vec2(0.0);
-    if (wMed > 0.001) {
-      vec2 g1 = noiseSlope(xz * 0.036);
-      dN += g1 * (0.24 * wMed);
-      grain += (g1.x + g1.y) * 0.035 * wMed;
+  float slope = 1.0 - clamp(baseN.y, 0.0, 1.0);
+  if (landMask > 0.01) {
+    if (dist < 28000.0) {
+      // Medium-scale rocky/ridge relief (~28 m) + fine close-up ground micro-texture (~4.5 m)
+      float wMed = smoothstep(28.0, 3.0, foot) * (0.28 + 0.58 * smoothstep(0.05, 0.36, slope));
+      float wFine = smoothstep(4.0, 0.4, foot) * 0.24;
+      vec2 dN = vec2(0.0);
+      if (wMed > 0.001) {
+        vec2 g1 = noiseSlope(xz * 0.036);
+        dN += g1 * (0.24 * wMed);
+        grain += (g1.x + g1.y) * 0.035 * wMed;
+      }
+      if (wFine > 0.001) {
+        vec2 g2 = noiseSlope(xz * 0.22 + 19.3);
+        dN += g2 * (0.18 * wFine);
+        grain += (g2.x - g2.y) * 0.045 * wFine;
+      }
+      n = normalize(vec3(baseN.x - dN.x * landMask, baseN.y, baseN.z - dN.y * landMask));
     }
-    if (wFine > 0.001) {
-      vec2 g2 = noiseSlope(xz * 0.22 + 19.3);
-      dN += g2 * (0.18 * wFine);
-      grain += (g2.x - g2.y) * 0.045 * wFine;
+
+    // Triplanar procedural 3D rock strata on steep cliffs (fixes stretched vertical orthophotos!)
+    float cliff = smoothstep(0.28, 0.56, slope) * landMask;
+    if (cliff > 0.01 && dist < 32000.0) {
+      vec2 wxz = abs(baseN.xz) + 1e-4;
+      wxz /= (wxz.x + wxz.y);
+      vec2 sX = noiseSlope(vec2(xz.y * 0.042, vAlt * 0.095));
+      vec2 sZ = noiseSlope(vec2(xz.x * 0.042, vAlt * 0.095 + 11.7));
+      float strata = sin(vAlt * 0.28 + (sX.x * wxz.x + sZ.x * wxz.y) * 2.2) * 0.5 + 0.5;
+      float fissure = (sX.y * wxz.x + sZ.y * wxz.y);
+      float photoLum = dot(albedo, vec3(0.33, 0.47, 0.20));
+      vec3 rockCold = vec3(0.26, 0.27, 0.29);
+      vec3 rockWarm = vec3(0.42, 0.39, 0.35);
+      vec3 rockCol = mix(rockCold, rockWarm, strata) * (0.65 + 0.75 * clamp(photoLum * 1.6, 0.18, 0.85));
+      rockCol *= 0.88 + 0.22 * fissure;
+      albedo = mix(albedo, rockCol, cliff * 0.76);
+      float detailFade = smoothstep(26.0, 2.5, foot);
+      n = normalize(n + vec3(fissure * wxz.x, (strata - 0.5) * 0.35, fissure * wxz.y) * (cliff * 0.36 * detailFade));
     }
-    n = normalize(vec3(baseN.x - dN.x * landMask, baseN.y, baseN.z - dN.y * landMask));
+
+    // Procedural high-Alpine snowline & cirque pockets (aspect-aware, sheds off vertical cliffs)
+    float aspectBonus = clamp(baseN.z * 160.0, -140.0, 160.0); // north faces (-z in Three.js) hold snow lower
+    float snowNoise = noiseSlope(xz * 0.0024).x * 130.0;
+    float snowAlt = smoothstep(2450.0, 2920.0, vAlt + aspectBonus + snowNoise);
+    float snowHold = 1.0 - smoothstep(0.36, 0.62, slope);
+    float snowMask = snowAlt * snowHold * landMask * (1.0 - smoothstep(0.62, 0.82, dot(albedo, vec3(0.33))));
+    if (snowMask > 0.01) {
+      vec3 snowAlbedo = vec3(0.76, 0.80, 0.86);
+      albedo = mix(albedo, snowAlbedo, snowMask * 0.78);
+    }
   }
   float ndl = max(dot(n, uLightDir), 0.0);
   // Subtle relief contrast: steep sunward faces catch stronger light, shaded faces & valleys deepen naturally
@@ -203,7 +236,7 @@ export class Terrain {
     this.frame = 0;
     this.pending = 1;
     this.tileCount = 0;
-    this.aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    this.aniso = renderer.capabilities.getMaxAnisotropy();
     this.paint = new RunwayPaint();
     this.uniforms = { uCamXZ: { value: new THREE.Vector2() }, uTime: { value: 0 }, ...this.paint.uniforms };
     // water masks: every tile starts dry, or looking through its parent's mask, until its own arrives
@@ -302,7 +335,7 @@ export class Terrain {
       return createImageBitmap(node.parent.bitmap, (node.x & 1) * 128, (node.y & 1) * 128, 128, 128, { resizeWidth: 256, resizeHeight: 256, resizeQuality: 'high' });
     }
     let res;
-    try { res = await fetch(IMG_URL(node.z, node.x, node.y), { mode: 'cors' }); } catch (err) { imageryResult(false); throw err; }
+    try { res = await cachedOpenFetch(IMG_URL(node.z, node.x, node.y), { mode: 'cors' }); } catch (err) { imageryResult(false); throw err; }
     if (res.status === 404 || res.status === 400 || res.status === 204) throw new Error('nodata');
     if (!res.ok) { imageryResult(false); throw new Error('imagery ' + res.status); }
     const blob = await res.blob();
@@ -318,7 +351,7 @@ export class Terrain {
       entry = { used: this.frame, data: null };
       entry.promise = (async () => {
         try {
-          const res = await fetch(DEM_URL(z, x, y), { mode: 'cors' });
+          const res = await cachedOpenFetch(DEM_URL(z, x, y), { mode: 'cors' });
           if (!res.ok) throw new Error('dem ' + res.status);
           const bmp = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
           const cv = new OffscreenCanvas(256, 256);

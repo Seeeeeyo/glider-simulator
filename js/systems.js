@@ -39,7 +39,9 @@ export class Systems {
     this.failed = {};
     this.ice = 0; this.pitotIce = 0; this.carbIce = 0;
     this.soc = 1; this.volts = 28; this.amps = 0; this.powered = true;
-    this.suction = fm.rpm > 500 ? 5 : 0; this.gyro = fm.rpm > 500 ? 1 : 0;
+    const isJet = !!(fm.def && fm.def.engine && fm.def.engine.jet);
+    const minSpin = isJet ? 45 : 500;
+    this.suction = fm.rpm > minSpin ? 5 : 0; this.gyro = fm.rpm > minSpin ? 1 : 0;
     this.attErr = [0, 0]; this.toppleDir = [Math.random() < 0.5 ? -1 : 1, Math.random() < 0.5 ? -1 : 1];
     this.hdgErr = 0;
     this.compass = fm.out.heading || 0; this.compassRate = 0;
@@ -49,7 +51,7 @@ export class Systems {
     this.variation = 0;
     this.events = [];
     this.ind = { ias: 0, altInd: 0, vsInd: 0, pitch: 0, roll: 0, heading: 0, compass: 0, turnRate: 0, slip: 0, suction: 0, volts: 28, amps: 0, oilP: 0, fuelL: 0, fuelR: 0, tcFlag: false, lowVolts: false, lowVac: false };
-    Object.assign(fm.fx, { ice: 0, power: 1, cut: false, rough: 0, starter: true, flapPower: true, flapFrozen: false, trimOffset: 0 });
+    Object.assign(fm.fx, { ice: 0, power: 1, cut: false, rough: 0, noAb: false, starter: true, flapPower: true, flapFrozen: false, trimOffset: 0 });
   }
 
   fail(name) { if (FAILURES[name] && !this.failed[name]) { this.failed[name] = true; this.events.push(name); } }
@@ -106,21 +108,22 @@ export class Systems {
       else if (this.carbIce > 0.5) rough = 0.15;
     }
 
-    // ---- ignition: two magnetos, each firing its own set of plugs
+    // ---- ignition: two magnetos (or dual FADEC igniters on turbofans)
+    const isJet = !!(eng && eng.jet);
     let cut = false;
     const mag = sw.magnetos;                       // 0 off, 1 right, 2 left, 3 both
     const live = (mag & 1 && !(F.magneto && this.badMag === 1) ? 1 : 0) + (mag & 2 && !(F.magneto && this.badMag === 2) ? 1 : 0);
-    if (live === 0) cut = true; else if (live === 1) power *= 0.88;                // one set of plugs burns slower: 50 to 150 rpm at run-up
+    if (live === 0) cut = true; else if (live === 1 && !isJet) power *= 0.88;      // one set of plugs burns slower: 50 to 150 rpm at run-up
     // ---- oil: pressure goes first, then the engine
     if (F.oil && o.firing) this.oilLeft = Math.max(0, this.oilLeft - dt / 45);
     if (this.oilLeft <= 0 && o.firing && !this.seized) { this.seizeT = (this.seizeT || 0) + dt * (0.3 + fm.ctl.throttle); if (this.seizeT > 150) { this.seized = true; this.events.push('seized'); } }
     if (F.engine || this.seized || fed <= 0) cut = true;
     if (F.partial) { power *= 0.55; rough = Math.max(rough, 0.3); }
     if (this.ice > 0.3) rough = Math.max(rough, 0.1 * this.ice);                   // ice on the blades sheds unevenly
-    fx.cut = cut; fx.power = power; fx.rough = rough;
+    fx.cut = cut; fx.power = power; fx.rough = rough; fx.noAb = isJet && !!F.magneto;
 
-    // ---- electrics: alternator, battery, loads
-    const altOn = sw.master && sw.alternator && !F.alternator && fm.rpm > 520;
+    // ---- electrics: alternator / IDG generator, battery, loads
+    const altOn = sw.master && sw.alternator && !F.alternator && fm.rpm > (isJet ? 45 : 520);
     let load = sw.master ? 5 : 0;
     if (sw.master) {
       if (sw.avionics) load += 9;
@@ -141,8 +144,8 @@ export class Systems {
     // ---- trim runaway: the electric trim drives nose-up until someone pulls the breaker (repair)
     if (F.trim && this.powered) fx.trimOffset = Math.min(0.7, fx.trimOffset + dt * 0.035);
 
-    // ---- vacuum pump and the gyros it spins
-    const pump = !F.vacuum && fm.rpm > 250 ? clamp((fm.rpm - 250) / 1100, 0, 1) * 5.2 : 0;
+    // ---- vacuum pump / bleed-air AHRS and the gyros it spins
+    const pump = !F.vacuum && fm.rpm > (isJet ? 25 : 250) ? clamp((fm.rpm - (isJet ? 25 : 250)) / (isJet ? 35 : 1100), 0, 1) * 5.2 : 0;
     this.suction += (pump - this.suction) * Math.min(1, dt / 2);
     const want = clamp(this.suction / 4.3, 0, 1);
     this.gyro += (want - this.gyro) * dt / (want > this.gyro ? 35 : 200);          // quick to spin up, minutes to run down

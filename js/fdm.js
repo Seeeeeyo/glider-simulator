@@ -204,18 +204,40 @@ function buildTail(def) {
   const vChord = (t) => v.chord[0] + (v.chord[1] - v.chord[0]) * t, dh = (v.h1 - v.h0) / 4;
   let vs = 0;
   for (let k = 0; k < 4; k++) vs += vChord((k + 0.5) / 4) * dh;
-  for (let k = 0; k < 4; k++) {
-    const t = (k + 0.5) / 4, hh = v.h0 + t * (v.h1 - v.h0), ch = vChord(t);
-    const dR = R ? Math.abs(hh - hubUp) / R : 9;            // how deep in the slipstream this strip stands
+  const vSides = v.twin ? [-1, 1] : [0];
+  const cantRad = (v.cant || 0) * D2R;
+  for (const vsd of vSides) for (let k = 0; k < 4; k++) {
+    const t = (k + 0.5) / 4, span = hhSpan(v, t), ch = vChord(t);
+    const hh = v.h0 + span * Math.cos(cantRad);
+    const vy = vsd ? vsd * (v.twin + span * Math.sin(cantRad)) : 0;
+    const dR = R && !vsd ? Math.abs(hh - hubUp) / R : 9;            // how deep in the slipstream this strip stands
     els.push({
-      r: [v.xLE - t * v.sweep - 0.25 * ch, 0, -hh], S: ch * dh * v.area / vs, chord: ch,
-      c: [1, 0, 0], n: [0, 1, 0],
+      r: [v.xLE - t * v.sweep - 0.25 * ch, vy, -hh], S: (ch * dh * v.area / vs) / vSides.length, chord: ch,
+      c: [1, 0, 0], n: [0, Math.cos(cantRad), vsd * Math.sin(cantRad)],
       a: v.a, alpha0: 0, clmax: v.clmax, clmin: v.clmax, cd0: 0.0085, kInd: 1 / (Math.PI * 0.8 * 2.3),
-      elev: 0, rud: v.tau, wash: R ? clamp(1.45 - 0.78 * dR, 0.2, 1) : 0, swirl: R ? clamp(1.5 - 0.75 * dR, 0.3, 1) : 0, wake: [0, 0, 0], f: 1, cl: 0,
+      elev: 0, rud: v.tau, wash: R && !vsd ? clamp(1.45 - 0.78 * dR, 0.2, 1) : 0, swirl: R && !vsd ? clamp(1.5 - 0.75 * dR, 0.3, 1) : 0, wake: [0, 0, 0], f: 1, cl: 0,
     });
+  }
+  if (def.canard) {
+    const cn = def.canard;
+    const ARc = sq(2 * cn.halfSpan) / cn.area, a0c = 2 * Math.PI * (cn.slope ?? 0.92);
+    const aC = a0c / (1 + a0c / (Math.PI * (cn.e ?? 0.82) * ARc));
+    const cChord = (y) => cn.chord[0] + (cn.chord[1] - cn.chord[0]) * (y / cn.halfSpan), dyc = cn.halfSpan / 2;
+    let cs = 0;
+    for (let k = 0; k < 2; k++) cs += 2 * cChord((k + 0.5) * dyc) * dyc;
+    for (const side of [-1, 1]) for (let k = 0; k < 2; k++) {
+      const y = (k + 0.5) * dyc, ch = cChord(y), inc = (cn.incidence || 0) * D2R;
+      els.push({
+        r: [cn.xLE - (y / cn.halfSpan) * cn.sweep - 0.25 * ch, side * y, cn.z], S: ch * dyc * cn.area / cs, chord: ch,
+        c: [Math.cos(inc), 0, -Math.sin(inc)], n: [-Math.sin(inc), 0, -Math.cos(inc)],
+        a: aC, alpha0: 0, clmax: cn.clmax ?? 1.25, clmin: cn.clmax ?? 1.25, cd0: 0.0080, kInd: 1 / (Math.PI * (cn.e ?? 0.82) * ARc),
+        elev: -(cn.tau ?? 0.55), rud: 0, canard: true, wash: 0, swirl: 0, wake: [0, 0, 0], f: 1, cl: 0,
+      });
+    }
   }
   return els;
 }
+function hhSpan(v, t) { return t * (v.h1 - v.h0); }
 
 const ISA = { T0: 288.15, p0: 101325, L: 0.0065 };
 
@@ -267,6 +289,7 @@ export class FlightModel {
     this.payload = def.mass.payload;
     this.fuel = def.mass.fuel;
     this.rpm = 0;
+    this.ab = 0;
     this.flapPos = 0;
     this.kollsman = 101325;
     this.crashed = null;
@@ -281,7 +304,7 @@ export class FlightModel {
       alpha: 0, beta: 0, gLoad: 1, slip: 0, turnRate: 0,
       rpm: 0, thrust: 0, power: 0, fuelFlow: 0, egt: 20, oilT: 20, oilP: 0, map: 0,
       stallWarn: 0, stalled: 0, onGround: false, wheelSpeed: 0, groundLoad: 0,
-      flapPos: 0, flapMoving: false, firing: false, vi: 0,
+      flapPos: 0, flapMoving: false, firing: false, vi: 0, mach: 0, afterburner: 0, jet: !!(def.engine && def.engine.jet),
       touchdownVs: 0, scrape: 0, mass: 0, rho: 1.225, oat: 15,
     };
   }
@@ -301,7 +324,8 @@ export class FlightModel {
     this.vel = [speed * Math.cos(heading) * Math.cos(fpa), speed * Math.sin(heading) * Math.cos(fpa), 0];
     this.w = [0, 0, 0];
     const eng = this.def.engine;
-    this.rpm = !eng ? 0 : rpm !== null ? rpm : running ? (onGround ? eng.idleRpm + 50 : 0.87 * eng.rpmMax) : 0;
+    this.rpm = !eng ? 0 : rpm !== null ? rpm : running ? (eng.jet ? (onGround ? eng.idleRpm : 88) : (onGround ? eng.idleRpm + 50 : 0.87 * eng.rpmMax)) : 0;
+    this.ab = 0;
     this.bladePitch = 0; this.gearPos = 1; this.ctl.gear = 1; this.ctl.prop = 1; this.ctl.spoiler = 0;
     this.ctl.throttle = throttle !== null ? throttle : (onGround ? 0 : 0.72);
     this.ctl.mags = running && !!eng;
@@ -393,40 +417,89 @@ export class FlightModel {
     if (this.crashed) { thrust = 0; pFy = pFz = pMy = pMz = 0; }
     // ---------------- engine
     const sigma = rho / 1.225;
-    const lapse = Math.max(0, (sigma - 0.117) / 0.883);
-    const fa = 0.095 * c.mixture / Math.max(0.35, sigma);
-    const pf = mixPower(fa);
-    const firing = !!ENG && c.mags && !fx.cut && this.fuel > 0 && this.rpm > 180 && pf > 0.05 && !this.crashed;
-    // a butterfly valve passes most of its air in the first half of its travel
-    const thr = 0.115 + 0.885 * (1 - Math.pow(1 - c.throttle, 1.6));
-    const shape = ENG ? 1 - 0.18 * sq((this.rpm - ENG.peak) / ENG.peak) : 0;
-    const rough = fx.rough > 0 ? 1 - fx.rough * (0.5 + 0.5 * Math.sin(this.time * 61) * Math.sin(this.time * 17.3)) : 1;   // a misfiring engine surges
-    const gross = firing ? ENG.gross * shape * lapse * thr * pf * fx.power * rough : 0;
-    const fric = ENG && this.rpm > 1 ? ENG.f0 + ENG.f1 * sq(this.rpm / ENG.rpmMax) + (firing ? 0 : 1.2 * ENG.f0) : 0;
-    const starter = ENG && c.starter && fx.starter && this.rpm < 620 && !this.crashed ? 0.2 * ENG.gross * (1 - this.rpm / 650) : 0;
-    const qEng = gross - fric + starter;
-    const rotI = ENG ? ENG.inertia : 1;
-    this.rpm = ENG ? Math.max(0, this.rpm + ((qEng - qProp) / rotI) * (30 / Math.PI) * dt) : 0;
-    if (PROP && PROP.governor) {
-      // the governor coarsens the blades when the engine runs faster than the propeller lever asks, and fines them when slower
-      const g = PROP.governor, want = g.min + (g.max - g.min) * clamp(c.prop, 0, 1);
-      this.bladePitch = clamp(this.bladePitch + 0.0012 * (this.rpm - want) * dt, 0, g.range * D2R);
+    const mach = V / sound;
+    let firing = false, power = 0, fuelFlow = 0, vi = 0, swirl = 0;
+    if (ENG && ENG.jet) {
+      // Low-bypass afterburning turbofan: N1 spool (0..104 %), military dry core + Zone 1-5 afterburner,
+      // supersonic intake ram recovery, altitude density lapse, and optional 2D pitch thrust vectoring.
+      const abGate = ENG.abStart ?? 0.84;
+      const idleN1 = ENG.idleRpm ?? 62;
+      firing = c.mags && !fx.cut && this.fuel > 0 && this.rpm > 18 && !this.crashed;
+      const dryCmd = clamp(c.throttle / abGate, 0, 1);
+      const abCmd = c.throttle > abGate ? clamp((c.throttle - abGate) / (1 - abGate), 0, 1) : 0;
+      const windN1 = clamp(V * 0.11, 0, 22);
+      const startActive = c.starter && fx.starter && this.rpm < 34 && !this.crashed;
+      const wantN1 = firing
+        ? idleN1 + (100 - idleN1) * dryCmd + 4 * abCmd * fx.power
+        : (startActive ? 28 : windN1);
+      const spoolTau = firing ? (this.rpm < idleN1 ? 1.8 : (ENG.spoolTau ?? 0.85)) : (startActive ? 2.2 : 4.5);
+      this.rpm = Math.max(0, this.rpm + (wantN1 - this.rpm) * Math.min(1, dt / spoolTau));
+      const wantAb = firing && fx.power > 0.7 && !fx.noAb && this.rpm > 94 ? abCmd : 0;
+      this.ab += (wantAb - this.ab) * Math.min(1, dt / (wantAb > this.ab ? 0.22 : 0.12));
+      const rough = fx.rough > 0 ? 1 - fx.rough * (0.5 + 0.5 * Math.sin(this.time * 47) * Math.sin(this.time * 13.7)) : 1;
+      const coreFrac = clamp((this.rpm - idleN1) / Math.max(1, 100 - idleN1), 0, 1);
+      const idleFrac = ENG.idleFrac ?? 0.032;
+      const dryT = ENG.thrustMil * (idleFrac + (1 - idleFrac) * Math.pow(coreFrac, 1.75));
+      const abT = (ENG.thrustAb - ENG.thrustMil) * this.ab;
+      const machCap = ENG.machMax ?? 2.0;
+      const ram = 1 + (ENG.ramGain ?? 0.36) * Math.pow(Math.min(mach, 1.8), 1.65);
+      const shockLoss = mach > machCap ? 1 / (1 + 2.4 * sq(mach - machCap)) : 1;
+      const altLapse = Math.pow(Math.max(0.04, sigma), alt > 11000 ? 0.92 : 0.76);
+      thrust = firing ? (dryT + abT) * altLapse * ram * shockLoss * fx.power * rough : 0;
+      if (this.crashed) { thrust = 0; this.ab = 0; }
+      fuelFlow = firing ? (dryT * (ENG.tsfcMil ?? 2.2e-5) + abT * (ENG.tsfcAb ?? 5.6e-5)) * Math.max(0.35, altLapse * ram) : 0;
+      this.fuel = Math.max(0, this.fuel - fuelFlow * dt);
+      power = thrust * Math.max(V, 35);
+      if (ENG.vectorPitch && thrust > 0) {
+        const vecAng = clamp(c.pitch, -1, 1) * ENG.vectorPitch * D2R;
+        const fzVec = thrust * Math.sin(vecAng);
+        Fx += thrust * Math.cos(vecAng);
+        Fz += fzVec;
+        My -= (ENG.nozzleX ?? -6.5) * fzVec;
+      } else {
+        Fx += thrust;
+      }
+      const H = (ENG.rotorH ?? 180) * (this.rpm / 100);
+      My -= wb[2] * H;
+      Mz += wb[1] * H;
+    } else {
+      this.ab = 0;
+      const lapse = Math.max(0, (sigma - 0.117) / 0.883);
+      const fa = 0.095 * c.mixture / Math.max(0.35, sigma);
+      const pf = mixPower(fa);
+      firing = !!ENG && c.mags && !fx.cut && this.fuel > 0 && this.rpm > 180 && pf > 0.05 && !this.crashed;
+      // a butterfly valve passes most of its air in the first half of its travel
+      const thr = 0.115 + 0.885 * (1 - Math.pow(1 - c.throttle, 1.6));
+      const shape = ENG ? 1 - 0.18 * sq((this.rpm - ENG.peak) / ENG.peak) : 0;
+      const rough = fx.rough > 0 ? 1 - fx.rough * (0.5 + 0.5 * Math.sin(this.time * 61) * Math.sin(this.time * 17.3)) : 1;   // a misfiring engine surges
+      const gross = firing ? ENG.gross * shape * lapse * thr * pf * fx.power * rough : 0;
+      const fric = ENG && this.rpm > 1 ? ENG.f0 + ENG.f1 * sq(this.rpm / ENG.rpmMax) + (firing ? 0 : 1.2 * ENG.f0) : 0;
+      const starter = ENG && c.starter && fx.starter && this.rpm < 620 && !this.crashed ? 0.2 * ENG.gross * (1 - this.rpm / 650) : 0;
+      const qEng = gross - fric + starter;
+      const rotI = ENG ? ENG.inertia : 1;
+      this.rpm = ENG ? Math.max(0, this.rpm + ((qEng - qProp) / rotI) * (30 / Math.PI) * dt) : 0;
+      if (PROP && PROP.governor) {
+        // the governor coarsens the blades when the engine runs faster than the propeller lever asks, and fines them when slower
+        const g = PROP.governor, want = g.min + (g.max - g.min) * clamp(c.prop, 0, 1);
+        this.bladePitch = clamp(this.bladePitch + 0.0012 * (this.rpm - want) * dt, 0, g.range * D2R);
+      }
+      const omegaProp = this.rpm * Math.PI / 30;
+      power = gross * omegaProp;                 // indicated shaft power, W
+      // 0.222 kg per indicated kWh at the chemically correct mixture: about 0.49 lb per brake hp per hour at best power
+      fuelFlow = firing ? (power / 1000) * 0.222 * (fa / 0.0667) / 3600 : 0; // kg/s
+      this.fuel = Math.max(0, this.fuel - fuelFlow * dt);
+      vi = PROP ? Math.max(0, viSum / areaSum) : 0;          // mean air speed added through the disc
+      swirl = PROP ? Math.max(0, swSum / areaSum) : 0;       // and how fast that air is turning
+      Fx += thrust; Fy += pFy; Fz += pFz;
+      Mx -= qProp;                                      // torque reaction rolls left
+      My += pMy; Mz += pMz;                             // uneven blade loading: P-factor, and the disc's own side force
+      const H = rotI * omegaProp;        // gyroscopic precession
+      My -= wb[2] * H;
+      Mz += wb[1] * H;
+      o._bhp = Math.max(0, (gross - fric) * omegaProp) / 745.7;
     }
-    const omegaProp = this.rpm * Math.PI / 30;
-    const power = gross * omegaProp;                 // indicated shaft power, W
-    // 0.222 kg per indicated kWh at the chemically correct mixture: about 0.49 lb per brake hp per hour at best power
-    const fuelFlow = firing ? (power / 1000) * 0.222 * (fa / 0.0667) / 3600 : 0; // kg/s
-    this.fuel = Math.max(0, this.fuel - fuelFlow * dt);
-    const vi = PROP ? Math.max(0, viSum / areaSum) : 0;          // mean air speed added through the disc
-    const swirl = PROP ? Math.max(0, swSum / areaSum) : 0;       // and how fast that air is turning
-    Fx += thrust; Fy += pFy; Fz += pFz;
-    Mx -= qProp;                                      // torque reaction rolls left
-    My += pMy; Mz += pMz;                             // uneven blade loading: P-factor, and the disc's own side force
-    const H = rotI * omegaProp;        // gyroscopic precession
-    My -= wb[2] * H;
-    Mz += wb[1] * H;
 
-    // ---------------- control surfaces
+    // ---------------- control surfaces & optional digital Fly-By-Wire (FBW) scheduling
     const flapMin = WD.flap && WD.flap.min != null ? WD.flap.min : 0;
     const flapTarget = clamp(c.flaps, flapMin, 1);
     const flapRate = WD.flap ? dt / WD.flap.time : 1;
@@ -435,12 +508,26 @@ export class FlightModel {
     const fl = this.flapPos;
     const flapLift = Math.sign(fl) * Math.sin(Math.abs(fl) * Math.PI / 2);
     const flapDrag = fl >= 0 ? Math.pow(fl, 1.7) : -0.35 * Math.abs(fl);
-    const de = clamp(-c.pitch * (c.pitch > 0 ? CTL.elevUp : CTL.elevDown) - clamp(c.trim + fx.trimOffset, -1, 1) * CTL.trim, -CTL.elevUp, CTL.elevDown) * D2R; // + = trailing edge down
-    const dr = clamp(c.yaw + this.rig.yaw, -1, 1) * CTL.rudder * D2R;
+    const FBW = DEF.fbw;
+    let pitchCmd = c.pitch, rollCmd = c.roll, yawCmd = c.yaw;
+    if (FBW) {
+      const qBar = 0.5 * rho * V * V;
+      const qSched = clamp((FBW.qRef || 16000) / Math.max(qBar, 1), 0.11, 1);
+      const gCur = o.gLoad || 1;
+      const maxG = FBW.maxG ?? 9.0, minG = FBW.minG ?? -3.2;
+      if (pitchCmd > 0 && gCur > maxG - 1.5) pitchCmd *= clamp((maxG - gCur) / 1.5, 0.08, 1);
+      else if (pitchCmd < 0 && gCur < minG + 1.0) pitchCmd *= clamp((gCur - minG) / 1.0, 0.08, 1);
+      pitchCmd = clamp(pitchCmd * Math.max(0.14, qSched) - (FBW.pitchDamper ?? 0.30) * q * Math.sqrt(qSched), -1, 1);
+      rollCmd = clamp(rollCmd * Math.max(0.20, Math.sqrt(qSched)) - (FBW.rollDamper ?? 0.12) * p * qSched, -1, 1);
+      yawCmd = clamp(yawCmd * Math.max(0.18, qSched) + (FBW.yawBeta ?? 0.8) * beta - (FBW.yawDamper ?? 0.50) * r, -1, 1);
+    }
+    const de = clamp(-pitchCmd * (pitchCmd > 0 ? CTL.elevUp : CTL.elevDown) - clamp(c.trim + fx.trimOffset, -1, 1) * CTL.trim, -CTL.elevUp, CTL.elevDown) * D2R; // + = trailing edge down
+    const dr = clamp(yawCmd + this.rig.yaw, -1, 1) * CTL.rudder * D2R;
     const FL = WD.flap || { dAlpha0: 0, dClmax: 0, dCd: 0, dCm: 0 }, AIL = WD.aileron, SPL = WD.spoiler || { dAlpha0: 0, dCd: 0 };
     const spoil = clamp(c.spoiler, 0, 1);
-    this.gearPos += clamp((c.gear > 0.5 ? 1 : 0) - this.gearPos, -dt / 6, dt / 6);
-    const rollIn = clamp(c.roll + this.rig.roll, -1, 1);
+    const gearRate = dt / (DEF.gear && DEF.gear.time ? DEF.gear.time : 6);
+    this.gearPos += clamp((c.gear > 0.5 ? 1 : 0) - this.gearPos, -gearRate, gearRate);
+    const rollIn = clamp(rollCmd + this.rig.roll, -1, 1);
 
     // ---------------- wing
     const W = this.wing, N = W.n, Gm = W.gamma, A = W.A, Aimg = W.Aimg;
@@ -583,7 +670,7 @@ export class FlightModel {
       const lu = u + q * rz - r * ry - el.wake[0] + el.wash * 2 * vi;       // propwash
       const lv = v + r * rx - p * rz - el.wake[1] - el.swirl * 0.55 * swirl;    // the spiralling slipstream strikes the left of the fin
       const lw = w + p * ry - q * rx - el.wake[2];
-      const a0 = el.alpha0 - el.elev * de + el.rud * dr;
+      const a0 = el.alpha0 - el.elev * de + el.rud * dr + (el.canard ? 0.52 * clamp(alpha, -0.1, 0.55) : 0);
       const cx = el.c[0], cy = el.c[1], cz = el.c[2], nx = el.n[0], ny = el.n[1], nz = el.n[2];
       const vc = lu * cx + lv * cy + lw * cz;
       const vn = lu * nx + lv * ny + lw * nz;
@@ -627,7 +714,14 @@ export class FlightModel {
     Mz -= rho * DEF.body.munkYaw * u * v;
     My += rho * DEF.body.munkPitch * u * w;
     const windmill = PROP && !firing && this.rpm < 400 ? 0.05 : 0;
-    Fx -= 0.5 * rho * V * u * (DEF.body.cda * (1 + 0.2 * ice) + windmill);
+    let waveCda = 0;
+    if (DEF.machCrit && mach > DEF.machCrit) {
+      const mRise = smooth(DEF.machCrit, DEF.machCrit + 0.24, mach);
+      const supDecay = mach > 1.25 ? 1 / Math.pow(mach / 1.25, 0.35) : 1;
+      waveCda = (DEF.waveDrag || 0) * mRise * supDecay;
+    }
+    const sbCda = DEF.speedbrake ? spoil * DEF.speedbrake.cda : 0;
+    Fx -= 0.5 * rho * V * u * (DEF.body.cda * (1 + 0.2 * ice) + windmill + waveCda + sbCda);
     const DRAG_PARTS = DEF.parts;
     for (let k = 0; k < DRAG_PARTS.length; k++) {
       const part = DRAG_PARTS[k], rx = part.r[0], ry = part.r[1], rz = part.r[2];
@@ -696,7 +790,7 @@ export class FlightModel {
           fn = fxw * flong - fyw * flat;
           fe = fyw * flong + fxw * flat;
           wheelSpeed = Math.max(wheelSpeed, Math.abs(vlong));
-          if (N > mass * G * 3.2 && !this.crashed) this.crashed = 'Gear collapsed';
+          if (N > mass * G * (DEF.gear.maxLoadG || 3.2) && !this.crashed) this.crashed = 'Gear collapsed';
         } else {
           const sp = Math.hypot(pvn, pve);
           const mu = 0.55 * sat(sp / 0.3);
@@ -725,7 +819,7 @@ export class FlightModel {
       o.touchdownVs = vel[2];
       o.touchdownAir = this._airT;
       this._tdIas = o.ias;
-      if (vel[2] > 4.6 && !this.crashed) this.crashed = 'Hard landing';
+      if (vel[2] > (DEF.gear.maxSink || 4.6) && !this.crashed) this.crashed = 'Hard landing';
     }
     this._wasAir = !onGround;
 
@@ -769,9 +863,11 @@ export class FlightModel {
     this.time += dt;
 
     // ---------------- engine thermals (slow first-order lags)
-    const pw = power / 134000;
-    this.egt += ((firing ? mixEGT(fa) * (0.72 + 0.28 * pw) : atm.T - 273.15) - this.egt) * Math.min(1, dt / 4);
-    this.cht += ((firing ? 120 + 110 * pw - 0.35 * Math.min(V, 70) + (fa < 0.07 ? 25 : 0) : atm.T - 273.15) - this.cht) * Math.min(1, dt / 60);
+    const isJet = !!(ENG && ENG.jet);
+    const pw = isJet ? clamp(this.rpm / 100, 0, 1.1) : power / 134000;
+    const faEgt = isJet ? 0.075 : 0.095 * c.mixture / Math.max(0.35, sigma);
+    this.egt += ((firing ? (isJet ? 480 + 360 * pw + 220 * this.ab : mixEGT(faEgt) * (0.72 + 0.28 * pw)) : atm.T - 273.15) - this.egt) * Math.min(1, dt / 4);
+    this.cht += ((firing ? 120 + 110 * pw - 0.35 * Math.min(V, 70) + (faEgt < 0.07 ? 25 : 0) : atm.T - 273.15) - this.cht) * Math.min(1, dt / 60);
     this.oilT += ((firing ? 62 + 42 * pw : atm.T - 273.15) - this.oilT) * Math.min(1, dt / 120);
 
     // ---------------- what the instruments and the rest of the sim read
@@ -792,9 +888,12 @@ export class FlightModel {
     o.slip = Math.atan2(ay, Math.max(-az, 0.5 * G) );   // the ball: lateral vs normal specific force
     o.turnRate = wb[2] * Math.cos(o.roll) + wb[1] * Math.sin(o.roll);
     o.rpm = this.rpm; o.thrust = thrust; o.power = power; o.fuelFlow = fuelFlow;
-    o.bhp = Math.max(0, (gross - fric) * omegaProp) / 745.7;
+    o.mach = mach; o.afterburner = this.ab; o.jet = isJet;
+    o.bhp = isJet ? power / 745.7 : (o._bhp || 0);
     o.egt = this.egt; o.oilT = this.oilT; o.cht = this.cht;
-    o.oilP = clamp(this.rpm / 1000, 0, 1) * (75 - 0.12 * Math.max(0, this.oilT - 80)) * (0.55 + 0.45 * clamp(this.rpm / 2400, 0, 1)) / 0.775 * 0.775;
+    o.oilP = isJet
+      ? clamp(this.rpm / 55, 0, 1) * (58 - 0.08 * Math.max(0, this.oilT - 85))
+      : clamp(this.rpm / 1000, 0, 1) * (75 - 0.12 * Math.max(0, this.oilT - 80)) * (0.55 + 0.45 * clamp(this.rpm / 2400, 0, 1)) / 0.775 * 0.775;
     o.map = (atm.p / 3386.39) * (0.36 + 0.61 * (1 - Math.pow(1 - c.throttle, 1.6))) * (1 - 0.00003 * Math.max(0, this.rpm - 1000) * (1 - c.throttle));
     o.stallWarn = !onGround && o.ias > 12 ? smooth(0.80, 0.86, warnMax) : 0;
     o.stalled = sepS / this.S;       // fraction of the wing area that has let go
@@ -831,10 +930,12 @@ export class Autopilot {
       this.thetaI = clamp(this.thetaI + 0.004 * err * dt, -0.35, 0.4);
       thetaCmd = this.thetaI + 0.012 * err;
     } else {
-      const vsCmd = this.mode === 'vs' ? this.vs : clamp(0.18 * (this.alt - o.alt), -5, 5);
+      const maxVs = o.tas > 95 ? 25 : 5;
+      const vGain = o.tas > 95 ? clamp(75 / o.tas, 0.14, 1) : 1;
+      const vsCmd = this.mode === 'vs' ? this.vs : clamp(0.18 * (this.alt - o.alt), -maxVs, maxVs);
       const err = vsCmd - o.vs;
-      this.thetaI = clamp(this.thetaI + 0.006 * err * dt, -0.3, 0.35);
-      thetaCmd = this.thetaI + 0.012 * err;
+      this.thetaI = clamp(this.thetaI + 0.006 * vGain * err * dt, -0.3, 0.35);
+      thetaCmd = this.thetaI + 0.012 * vGain * err;
     }
     thetaCmd = clamp(thetaCmd, -0.35, 0.4);
     const pe = thetaCmd - o.pitch;

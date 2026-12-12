@@ -145,15 +145,21 @@ export class Input {
     }
 
     const powered = !!fm.def.engine;
+    const isJet = !!(fm.def.engine && fm.def.engine.jet);
     if (powered) {
-      // Powered small aircraft: W = increase throttle (push forward), S = reduce throttle (pull toward idle).
+      // Powered aircraft: W = increase throttle (push forward), S = reduce throttle (pull toward idle).
       // Physical Pico lever (Axis 3): pushing forward (pad.airbrake = 0) -> 100% power; pulling aft -> idle!
       if (pad.airbrake !== null) {
         c.throttle = 1 - pad.airbrake;
       }
       if (k.has('KeyW')) c.throttle = clamp(c.throttle + 0.55 * dt, 0, 1);
       if (k.has('KeyS')) c.throttle = clamp(c.throttle - 0.55 * dt, 0, 1);
-      c.spoiler = 0;
+      if (isJet) {
+        const wantSb = this.jetSpeedbrake ? 1 : 0;
+        c.spoiler += clamp(wantSb - c.spoiler, -1.8 * dt, 1.8 * dt);
+      } else {
+        c.spoiler = 0;
+      }
       if (c.throttle > 0.14) c.park = false;
     } else {
       // Sailplane Schempp-Hirth Airbrake: Pico Axis 3 (0 = closed, 1 = full aft) or W / S keys

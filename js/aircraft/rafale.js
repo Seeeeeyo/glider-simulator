@@ -1,0 +1,75 @@
+// Dassault Rafale C (2x Safran / Snecma M88-2).
+//
+// French omnirole close-coupled delta-canard fighter:
+//   Span 10.90 m, 45.70 sq m delta wing, length 15.27 m, active all-moving foreplane canards,
+//   elevon trailing-edge surfaces, single tall swept vertical fin, sidestick (+9.0G / -3.2G),
+//   empty mass 9,850 kg, clean combat mass ~13,800 kg, MTOW 24,500 kg,
+//   twin Snecma M88-2 afterburning turbofans (2 x 50.0 kN = 100 kN dry mil, 2 x 75.0 kN = 150 kN AB), Mach 1.8.
+export default {
+  id: 'rafale', name: 'Dassault Rafale C', role: 'Omnirole Canard-Delta · 9G', power: '150 kN AB · Mach 1.8',
+  mass: { empty: 9850, max: 19500, payload: 220, fuel: 3600, fuelMax: 4700 },
+  inertia: { Ixx: 14500, Iyy: 86000, Izz: 98000 },
+  machCrit: 0.89,
+  waveDrag: 0.96,
+  speedbrake: { cda: 0.98 },
+  fbw: { maxG: 9.0, minG: -3.2, qRef: 19000, pitchDamper: 0.36, rollDamper: 0.13, yawDamper: 0.58, yawBeta: 0.90 },
+  wing: {
+    span: 10.90, area: 45.70, x: -0.72, z: 0.04, strips: 40,
+    chord: [[0, 7.10], [1.40, 5.85], [5.45, 1.32]],
+    twist: [[0, 0.5], [5.45, -1.2]],
+    dihedral: -2.0, dihedralEff: 1.0,
+    section: { slope: 0.80, alpha0: -0.4, clmax: [1.68, 1.50], clmin: 1.25, sep: 0.44, cd0: 0.0062, k: 0.017, clmd: 0.06, cm0: -0.01 },
+    flap: { y0: 0.95, y1: 3.15, dAlpha0: 10, dClmax: 0.48, dCd: 0.038, dCm: 0.02, time: 2.5, detents: [0, 22], max: 22 },
+    aileron: { y0: 1.60, y1: 5.15, tau: 0.52, up: 26, down: 26 },
+  },
+  // Rear virtual elevon strip pair works alongside the forward active canard for crisp delta pitch trim & flare
+  htail: { xLE: -4.85, sweep: 0.65, z: 0.05, halfSpan: 2.65, chord: [1.45, 0.75], area: 4.80, incidence: 0, e: 0.80, slope: 0.80, clmax: 1.30, tau: 0.85 },
+  canard: { xLE: 2.45, sweep: 0.72, z: -0.28, halfSpan: 2.15, chord: [1.55, 0.42], area: 4.25, incidence: 0, e: 0.82, slope: 0.85, clmax: 1.35, tau: 0.68 },
+  fin: { xLE: -4.40, sweep: 1.55, h0: 0.25, h1: 3.35, chord: [2.95, 0.85], area: 5.90, a: 2.35, clmax: 1.28, tau: 0.50 },
+  controls: { elevUp: 26, elevDown: 26, trim: 10, rudder: 30 },
+  cockpit: { controls: 'sidestick', jet: true, singleSeat: true },
+  body: {
+    stations: [[5.8, 1.8, 0.72, 0.82], [3.8, 1.8, 1.32, 1.28], [1.8, 1.8, 1.48, 1.68], [0.0, 1.8, 1.44, 1.78], [-1.8, 1.8, 1.38, 1.74], [-3.6, 1.8, 1.30, 1.62], [-5.2, 1.6, 1.15, 1.45], [-6.5, 1.2, 0.94, 1.28]],
+    munkYaw: 4.6, munkPitch: 3.8, cda: 0.38,
+  },
+  parts: [
+    { r: [2.85, 0, 1.28], cda: 0.18, gear: true },
+    { r: [-1.05, -1.35, 1.28], cda: 0.24, gear: true },
+    { r: [-1.05, 1.35, 1.28], cda: 0.24, gear: true },
+  ],
+  gear: {
+    retractable: true, time: 4.5, rest: 1.58, restPitch: 0.028, maxSink: 6.2, maxLoadG: 4.5,
+    contacts: [
+      { name: 'nose', r: [2.95, 0, 1.68], k: 220000, c: 28000, wheel: true, steer: 1, retract: true },
+      { name: 'left', r: [-1.05, -1.38, 1.60], k: 410000, c: 48000, wheel: true, brake: 'L', retract: true },
+      { name: 'right', r: [-1.05, 1.38, 1.60], k: 410000, c: 48000, wheel: true, brake: 'R', retract: true },
+      { name: 'belly', r: [0.4, 0, 0.82], k: 380000, c: 38000 },
+      { name: 'tail', r: [-6.4, 0, 0.65], k: 320000, c: 32000 },
+      { name: 'tipL', r: [-1.2, -5.45, 0.18], k: 240000, c: 24000 },
+      { name: 'tipR', r: [-1.2, 5.45, 0.18], k: 240000, c: 24000 },
+      { name: 'fin', r: [-5.9, 0, -3.35], k: 240000, c: 24000 },
+    ],
+  },
+  engine: {
+    jet: true,
+    thrustMil: 100000,
+    thrustAb: 150000,
+    abStart: 0.84,
+    spoolTau: 0.78,
+    idleRpm: 62,
+    rpmMax: 100,
+    idleFrac: 0.030,
+    tsfcMil: 2.15e-5,
+    tsfcAb: 5.45e-5,
+    machMax: 1.85,
+    nozzles: [[-6.45, -0.46, 0.04, 0.39], [-6.45, 0.46, 0.04, 0.39]],
+  },
+  prop: null,
+  limits: { vne: 750, vno: 640, vfe: 250, vs0: 106, vs1: 118 },
+  handbook: {
+    source: 'Dassault Aviation Rafale C Technical Specifications',
+    handlingKias: 320,
+    takeoff: { flaps: 1.0, rotateKias: 128, vr: 128 },
+    landing: { kias: 125, flaps: 1.0 },
+  },
+};

@@ -14,22 +14,23 @@ import * as THREE from '../vendor/three.module.js';
 import { atmoUniforms, ATMO_GLSL } from './atmo.js';
 import { cloudUniforms, CLOUD_COVER_GLSL } from './clouds.js';
 import { readTile, polygons, ringArea, LINE, POLYGON } from './mvt.js';
+import { cachedOpenFetch } from './world-cache.js';
 
 const TILEJSON = 'https://tiles.openfreemap.org/planet';
 const LAYERS = ['water', 'building', 'landcover', 'transportation', 'aeroway'];
 const WATER_LAG = 2;            // a terrain tile at zoom z reads its water from the vector tile at z - 2
-const MAX_FETCH = 6;
-const CACHE_BYTES = 48e6;
-const R_BUILD = 3800, R_TREES = 2100;   // metres from the eye
-const TREE_CAP = 15000, TREE_SPACING = 9.5;
-const VERT_BUDGET = 3.2e6;      // building vertices in memory
+const MAX_FETCH = 8;
+const CACHE_BYTES = 72e6;
+const R_BUILD = 5600, R_TREES = 3200;   // metres from the eye
+const TREE_CAP = 22000, TREE_SPACING = 9.2;
+const VERT_BUDGET = 4.2e6;      // building vertices in memory
 const EXT = 4096;
 
 // ------------------------------------------------------------------ the tile service
 let endpoint = null;
 function getEndpoint() {
   if (!endpoint) {
-    endpoint = fetch(TILEJSON).then((r) => { if (!r.ok) throw new Error('tilejson ' + r.status); return r.json(); })
+    endpoint = cachedOpenFetch(TILEJSON).then((r) => { if (!r.ok) throw new Error('tilejson ' + r.status); return r.json(); })
       .then((j) => {
         if (!j.tiles || !j.tiles[0]) throw new Error('tilejson');
         return { template: j.tiles[0], maxZoom: Math.min(14, j.maxzoom ?? 14) };
@@ -77,7 +78,7 @@ class VectorTiles {
     this.active++;
     try {
       const url = this.info.template.replace('{z}', en.z).replace('{x}', en.x).replace('{y}', en.y);
-      const res = await fetch(url, { mode: 'cors' });
+      const res = await cachedOpenFetch(url, { mode: 'cors' });
       if (res.status === 404 || res.status === 204) en.tile = { layers: new Map(), bytes: 0 };
       else if (!res.ok) throw new Error('tile ' + res.status);
       else en.tile = readTile(await res.arrayBuffer(), LAYERS);

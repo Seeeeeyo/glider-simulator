@@ -8,15 +8,51 @@ import { QUAD_VERT } from './clouds.js';
 
 const COMPOSITE = /* glsl */`
 precision highp float;
-uniform sampler2D uScene; uniform sampler2D uCloud; uniform vec2 uTexel; varying vec2 vUv;
+uniform sampler2D uScene;
+uniform sampler2D uCloud;
+uniform vec2 uTexel;
+uniform vec2 uCloudSize;
+varying vec2 vUv;
+
 void main() {
-  vec3 s = texture2D(uScene, vUv).rgb;
-  // 3x3 tent filter smooths the raymarch dither across cloud texels
-  vec4 c = texture2D(uCloud, vUv) * 0.25;
-  c += (texture2D(uCloud, vUv + vec2(uTexel.x, 0.0)) + texture2D(uCloud, vUv - vec2(uTexel.x, 0.0))
-      + texture2D(uCloud, vUv + vec2(0.0, uTexel.y)) + texture2D(uCloud, vUv - vec2(0.0, uTexel.y))) * 0.125;
-  c += (texture2D(uCloud, vUv + uTexel) + texture2D(uCloud, vUv - uTexel)
-      + texture2D(uCloud, vUv + vec2(uTexel.x, -uTexel.y)) + texture2D(uCloud, vUv + vec2(-uTexel.x, uTexel.y))) * 0.0625;
+  vec4 sceneCenter = texture2D(uScene, vUv);
+  vec3 s = sceneCenter.rgb;
+  float d0 = sceneCenter.a;
+  float deadzone = 0.14 * d0 + 0.02;
+  float invThr = 1.0 / max(0.16 * d0, 0.08);
+
+  // Exact-texel-center 3x3 quadratic B-spline joint bilateral upsampler:
+  // C1-smooth across open sky (eliminating raymarch dither before CAS sharpening) while
+  // rejecting cross-silhouette taps so Alpine mountain ridges stay 100 % halo-free.
+  vec2 p = vUv * uCloudSize - 0.5;
+  vec2 i0 = floor(p + 0.5);
+  vec2 f = p - i0;
+  vec3 wx = vec3(0.5 * (0.5 - f.x) * (0.5 - f.x), 0.75 - f.x * f.x, 0.5 * (0.5 + f.x) * (0.5 + f.x));
+  vec3 wy = vec3(0.5 * (0.5 - f.y) * (0.5 - f.y), 0.75 - f.y * f.y, 0.5 * (0.5 + f.y) * (0.5 + f.y));
+
+  vec4 acc = vec4(0.0);
+  float wSum = 0.0;
+  vec4 bestTap = vec4(0.0, 0.0, 0.0, 1.0);
+  float bestErr = 1e20;
+
+  for (int dy = -1; dy <= 1; dy++) {
+    float sy = dy == -1 ? wy.x : (dy == 0 ? wy.y : wy.z);
+    for (int dx = -1; dx <= 1; dx++) {
+      float sx = dx == -1 ? wx.x : (dx == 0 ? wx.y : wx.z);
+      vec2 uvTap = (i0 + vec2(float(dx), float(dy)) + 0.5) * uTexel;
+      float dtap = texture2D(uScene, uvTap).a;
+      vec4 ctap = texture2D(uCloud, uvTap);
+      float err = abs(dtap - d0);
+      if (err < bestErr) { bestErr = err; bestTap = ctap; }
+      float rel = max(0.0, err - deadzone) * invThr;
+      float wd = exp(-rel * rel);
+      float w = sx * sy * wd;
+      acc += ctap * w;
+      wSum += w;
+    }
+  }
+
+  vec4 c = wSum > 1e-4 ? (acc / wSum) : bestTap;
   gl_FragColor = vec4(s * c.a + c.rgb, 1.0);
 }`;
 
@@ -88,7 +124,12 @@ export class Pipeline {
     this.msaaSamples = maxSamples;
     this.composite = new THREE.ShaderMaterial({
       vertexShader: QUAD_VERT, fragmentShader: COMPOSITE, depthTest: false, depthWrite: false,
-      uniforms: { uScene: { value: this.rtScene.texture }, uCloud: { value: this.rtCloud.texture }, uTexel: { value: new THREE.Vector2() } },
+      uniforms: {
+        uScene: { value: this.rtScene.texture },
+        uCloud: { value: this.rtCloud.texture },
+        uTexel: { value: new THREE.Vector2() },
+        uCloudSize: { value: new THREE.Vector2(4, 4) },
+      },
     });
     this.final = new THREE.ShaderMaterial({
       vertexShader: QUAD_VERT, fragmentShader: FINAL, depthTest: false, depthWrite: false,
@@ -125,7 +166,8 @@ export class Pipeline {
     this.final.uniforms.uInvRes.value.set(1 / Math.max(1, w), 1 / Math.max(1, h));
     const cw = Math.max(2, Math.round(w * this.cloudScale)), ch = Math.max(2, Math.round(h * this.cloudScale));
     this.rtCloud.setSize(cw, ch);
-    this.composite.uniforms.uTexel.value.set(1.5 / cw, 1.5 / ch);
+    this.composite.uniforms.uTexel.value.set(1 / cw, 1 / ch);
+    this.composite.uniforms.uCloudSize.value.set(cw, ch);
   }
   render(world, worldCam, near, nearCam, exposure, fade = 1, grey = 0, cloudFog = 0, sunGlare = 0) {
     const r = this.r;

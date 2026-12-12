@@ -2,7 +2,7 @@
 // Uses Stale-While-Revalidate for app scripts/HTML (so updates deploy seamlessly) and
 // Cache-First for immutable .glb 3D models, Draco WASM decoders, and aviation databases.
 
-const STATIC_CACHE = 'cayley-static-v2';
+const STATIC_CACHE = 'cayley-static-v3';
 
 self.addEventListener('install', () => {
   self.skipWaiting();

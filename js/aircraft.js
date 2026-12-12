@@ -26,6 +26,11 @@ const LIVERY_REG = {
   j3:       { reg: 'NC35920', comp: '' },
   dr400:    { reg: 'F-GDRT',  comp: '' },
   extra300: { reg: 'D-EXLH',  comp: '' },
+  f16:      { reg: 'AF-91-35', comp: 'VIPER' },
+  fa18:     { reg: 'VFA-103',  comp: 'NAVY' },
+  f15:      { reg: 'AF-85-01', comp: 'EAGLE' },
+  f22:      { reg: 'AF-09-19', comp: 'RAPTOR' },
+  rafale:   { reg: '118-EF',   comp: 'RAFALE' },
 };
 
 const GA_EYE_POS = {
@@ -38,6 +43,11 @@ const GA_EYE_POS = {
   dr400:    [0, 0.44, -0.42],
   j3:       [0, 0.46, -0.22],
   extra300: [0, 0.40, -0.15],
+  f16:      [0, 0.66, -3.15],
+  fa18:     [0, 0.68, -3.75],
+  f15:      [0, 0.78, -4.70],
+  f22:      [0, 0.74, -4.45],
+  rafale:   [0, 0.66, -3.25],
 };
 
 function makeTailDecal(reg, comp) {
@@ -274,7 +284,7 @@ const tab = (t, x) => {
 };
 
 // One accent colour per aircraft, so a line of them reads as a fleet.
-const LIVERY = { c172s: 0x18233c, c152: 0x8f1d21, pa28: 0x1f4a3a, c182t: 0x2b2f66, j3: 0x1a1a1a, sr22: 0x3a3f47, extra300: 0xb3261e, ask21: 0xd63426, ventus2: 0x0c72b8, dr400: 0x1c3f6e };
+const LIVERY = { c172s: 0x18233c, c152: 0x8f1d21, pa28: 0x1f4a3a, c182t: 0x2b2f66, j3: 0x1a1a1a, sr22: 0x3a3f47, extra300: 0xb3261e, ask21: 0xd63426, ventus2: 0x0c72b8, dr400: 0x1c3f6e, f16: 0x2b3648, fa18: 0x1f4794, f15: 0x2355a8, f22: 0x5c646e, rafale: 0x263244 };
 
 export function buildAircraft(def = C172S) {
   const group = new THREE.Group();
@@ -430,8 +440,9 @@ export function buildAircraft(def = C172S) {
   }
   group.add(parts.gear);
 
-  // ---- nose: spinner and propeller, as many blades as it has
+  // ---- nose: spinner and propeller, or supersonic turbofan afterburner plumes
   parts.prop = null;
+  parts.afterburners = [];
   if (def.prop) {
     const R = def.prop.D / 2, prop = new THREE.Group();
     prop.position.set(0, -def.prop.hub[1], plan.stations[0][0] - 0.04);
@@ -455,8 +466,40 @@ export function buildAircraft(def = C172S) {
     parts.prop = prop; parts.blades = blades; parts.disc = disc;
   }
 
-  // ---- lights
+  // ---- lights & jet afterburner shock-diamond plumes
   const glow = glowTexture();
+  if (def.engine && def.engine.jet && Array.isArray(def.engine.nozzles)) {
+    const outerMat = new THREE.MeshBasicMaterial({ color: 0xff6a1a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const coreMat = new THREE.MeshBasicMaterial({ color: 0xfff0c2, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const shockMat = new THREE.MeshBasicMaterial({ color: 0x8ad4ff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    for (const [nx, ny, nz, nr = 0.44] of def.engine.nozzles) {
+      const abGrp = new THREE.Group();
+      abGrp.position.set(ny, -nz, -nx);
+      const plumeGrp = new THREE.Group();
+      const outerCone = new THREE.Mesh(new THREE.ConeGeometry(nr * 0.92, 4.2, 20, 1, true), outerMat);
+      outerCone.rotation.x = Math.PI / 2;
+      outerCone.position.z = 2.1;
+      const innerCone = new THREE.Mesh(new THREE.ConeGeometry(nr * 0.56, 2.5, 16, 1, true), coreMat);
+      innerCone.rotation.x = Math.PI / 2;
+      innerCone.position.z = 1.25;
+      plumeGrp.add(outerCone, innerCone);
+      for (let d = 0; d < 4; d++) {
+        const dm = new THREE.Mesh(new THREE.OctahedronGeometry(nr * (0.36 - d * 0.055), 1), shockMat);
+        dm.scale.set(1, 1, 1.9);
+        dm.position.z = 0.55 + d * 0.72;
+        plumeGrp.add(dm);
+      }
+      plumeGrp.renderOrder = 25;
+      const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, color: 0xff7b24, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }));
+      halo.position.z = 0.08;
+      halo.scale.setScalar(nr * 3.4);
+      halo.renderOrder = 26;
+      abGrp.add(plumeGrp, halo);
+      abGrp.userData = { plumeGrp, halo, outerMat, coreMat, shockMat, nr };
+      group.add(abGrp);
+      parts.afterburners.push(abGrp);
+    }
+  }
   const lamp = (color, x, y, z, size) => {
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
     sp.position.set(x, y, z); sp.scale.setScalar(size); sp.userData.size = size;
@@ -478,16 +521,16 @@ export function buildAircraft(def = C172S) {
   const tipLightBaseY = wingY(half);
   const exterior = [skin, stripe];
 
-  // Optional high-detail articulated Blender PBR GLB upgrade for all 7 sailplanes + Robin DR400 tug
+  // Optional high-detail articulated Blender PBR GLB upgrade for sailplanes, GA aircraft & fighter jets
   let glbRig = null;
   if (def.id && LIVERY_REG[def.id]) {
-    const procChildren = group.children.filter((ch) => ch !== rainGlass && ch !== glass && !Object.values(lights).includes(ch));
+    const procChildren = group.children.filter((ch) => ch !== rainGlass && ch !== glass && !Object.values(lights).includes(ch) && !parts.afterburners.includes(ch));
     gltfLoader.load(`assets/${def.id}.glb`, (gltf) => {
       const model = gltf.scene;
       const rig = {
         model, wingPos: null, wingBaseY: null, winglets: [],
-        ailL: null, ailR: null, flaps: [], airbrakes: [],
-        elev: null, rudder: null, gear: null, wheels: [], canopyGlass: null,
+        ailL: null, ailR: null, flaps: [], airbrakes: [], canards: [], speedbrake: null,
+        elev: null, rudders: [], gear: null, wheels: [], canopyGlass: null,
         pilot: null, coaming: null, prop: null, propBlades: [], propDisc: null,
       };
       const glbExt = [];
@@ -507,35 +550,38 @@ export function buildAircraft(def = C172S) {
         } else if (nm === 'Aileron_L') rig.ailL = node;
         else if (nm === 'Aileron_R') rig.ailR = node;
         else if (nm === 'Flap_L' || nm === 'Flap_R') rig.flaps.push(node);
+        else if (nm === 'Canard_L' || nm === 'Canard_R') rig.canards.push(node);
+        else if (nm === 'Speedbrake') rig.speedbrake = node;
         else if (nm === 'Airbrake_L' || nm === 'Airbrake_R') {
           node.userData.baseY = node.position.y;
           const afMid = def.wing.spoiler ? 0.5 * (def.wing.spoiler.y0 + def.wing.spoiler.y1) : half * 0.4;
           node.userData.spanFrac = (afMid / half) * (afMid / half);
           rig.airbrakes.push(node);
         } else if (nm === 'Elevator') rig.elev = node;
-        else if (nm === 'Rudder') rig.rudder = node;
-        else if (nm === 'Gear_Group') rig.gear = node;
+        else if (nm === 'Rudder' || nm === 'Rudder_L' || nm === 'Rudder_R') rig.rudders.push(node);
+        else if (nm === 'Gear_Group') { node.userData.baseY = node.position.y; rig.gear = node; }
         else if (nm === 'Main_Wheel' || nm === 'Nose_Wheel' || nm === 'Tail_Wheel') rig.wheels.push(node);
         else if (nm === 'Pilot_Figure') rig.pilot = node;
         else if (nm === 'Cockpit_Coaming') rig.coaming = node;
         else if (nm === 'Prop_Group') rig.prop = node;
         else if (nm.startsWith('Prop_Blade') || nm.startsWith('Prop_Tip')) rig.propBlades.push(node);
         else if (nm === 'Canopy_Glass' && node.isMesh && node.material) {
+          const goldTint = def.id === 'f16' || def.id === 'f22' || def.id === 'rafale';
           node.material = new THREE.MeshPhysicalMaterial({
-            color: 0x0f2032,
+            color: goldTint ? 0x2d2410 : 0x0f2032,
             roughness: 0.05,
-            metalness: 0.16,
+            metalness: goldTint ? 0.28 : 0.16,
             clearcoat: 1.0,
             clearcoatRoughness: 0.02,
             reflectivity: 1.0,
             transparent: true,
-            opacity: 0.52,
+            opacity: 0.50,
             depthWrite: false,
             side: THREE.DoubleSide,
           });
           node.castShadow = false;
           rig.canopyGlass = node;
-        } else if (nm === 'Fuselage' || nm === 'Nose_Accent' || nm === 'Canopy_Frame' || nm.startsWith('Cowl_Inlet')) {
+        } else if (nm === 'Fuselage' || nm.startsWith('Nose_Accent') || nm === 'Canopy_Frame' || nm.startsWith('Cowl_Inlet') || nm.startsWith('LEX_')) {
           glbExt.push(node);
         }
       });
@@ -659,17 +705,42 @@ export function buildAircraft(def = C172S) {
       parts.gear.visible = gearPos > 0.05;
       parts.gear.scale.y = 0.3 + 0.7 * gearPos;
 
-      // Drive articulated PBR GLB sailplane control surfaces & canopy glass
+      // Drive articulated PBR GLB sailplane / GA / fighter jet control surfaces & afterburner
+      if (parts.afterburners.length) {
+        const abRaw = o.afterburner != null ? o.afterburner : THREE.MathUtils.clamp(((o.rpm || 0) - 100) / 4, 0, 1);
+        const coreGlow = THREE.MathUtils.clamp(((o.rpm || 0) - 65) / 35, 0, 1);
+        const flicker = 0.90 + 0.10 * Math.sin(time * 91.3) * Math.cos(time * 53.7);
+        const vecPitch = def.engine && def.engine.vectorPitch ? THREE.MathUtils.clamp(ctl.pitch || 0, -1, 1) * def.engine.vectorPitch * D2R : 0;
+        for (const abGrp of parts.afterburners) {
+          const u = abGrp.userData;
+          abGrp.rotation.x = vecPitch;
+          u.plumeGrp.visible = abRaw > 0.015;
+          if (u.plumeGrp.visible) {
+            const sLen = (0.35 + 0.85 * abRaw) * flicker;
+            const sRad = 0.78 + 0.26 * abRaw;
+            u.plumeGrp.scale.set(sRad, sRad, sLen);
+            u.outerMat.opacity = Math.min(0.82, abRaw * 0.85 * flicker);
+            u.coreMat.opacity = Math.min(0.95, abRaw * 1.05 * flicker);
+            u.shockMat.opacity = Math.min(0.75, Math.max(0, abRaw - 0.18) * 0.92 * flicker);
+          }
+          u.halo.visible = coreGlow > 0.05 || abRaw > 0.01;
+          u.halo.material.opacity = Math.min(0.92, coreGlow * 0.24 + abRaw * 0.72 * flicker);
+          u.halo.scale.setScalar(u.nr * (1.8 + 2.4 * abRaw * flicker));
+        }
+      }
       if (glbRig) {
         if (glbRig.ailR) glbRig.ailR.rotation.x = ailRDefl;
         if (glbRig.ailL) glbRig.ailL.rotation.x = ailLDefl;
         for (const f of glbRig.flaps) f.rotation.x = fl;
+        for (const cn of glbRig.canards) cn.rotation.x = -(o.elevator || 0) * 0.85;
+        if (glbRig.speedbrake) glbRig.speedbrake.rotation.x = sp * 0.88;
         for (const ab of glbRig.airbrakes) ab.position.y = ab.userData.baseY + wingFlex * (ab.userData.spanFrac || 0) + sp * 0.082;
         if (glbRig.elev) glbRig.elev.rotation.x = o.elevator || 0;
-        if (glbRig.rudder) glbRig.rudder.rotation.y = -(o.rudder || 0);
+        for (const rud of glbRig.rudders) rud.rotation.y = -(o.rudder || 0);
         if (glbRig.gear) {
           glbRig.gear.visible = gearPos > 0.05;
-          glbRig.gear.scale.y = 0.3 + 0.7 * gearPos;
+          glbRig.gear.scale.y = 0.2 + 0.8 * gearPos;
+          glbRig.gear.position.y = (glbRig.gear.userData.baseY ?? -0.35) + (1 - gearPos) * 0.55;
         }
         for (const w of glbRig.wheels) w.rotation.x -= roll;
         if (glbRig.prop) {

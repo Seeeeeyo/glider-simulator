@@ -14,7 +14,7 @@ export default {
   machCrit: 0.88,
   waveDrag: 0.92,
   speedbrake: { cda: 0.88 },
-  fbw: { maxG: 9.0, minG: -3.2, qRef: 19500, pitchDamper: 0.34, rollDamper: 0.14, yawDamper: 0.58, yawBeta: 0.9 },
+  fbw: { maxG: 9.0, minG: -3.2, qRef: 26000, pitchDamper: 0.0, rollDamper: 0.10, yawDamper: 0.55, yawBeta: 0.85 },
   wing: {
     span: 9.96, area: 27.87, x: -0.08, z: 0.02, strips: 40,
     chord: [[0, 4.92], [1.35, 4.15], [4.98, 1.08]],
@@ -26,7 +26,7 @@ export default {
   },
   htail: { xLE: -5.05, sweep: 0.95, z: 0.08, halfSpan: 2.79, chord: [2.15, 0.58], area: 5.92, incidence: 0, e: 0.82, slope: 0.82, clmax: 1.35, tau: 1.0 },
   fin: { xLE: -4.65, sweep: 1.45, h0: 0.25, h1: 3.15, chord: [2.85, 0.92], area: 5.09, a: 2.35, clmax: 1.25, tau: 0.48 },
-  controls: { elevUp: 25, elevDown: 25, trim: 10, rudder: 30 },
+  controls: { elevUp: 25, elevDown: 22, trim: 10, rudder: 30 },
   cockpit: { controls: 'sidestick', jet: true, singleSeat: true },
   body: {
     stations: [[5.8, 1.8, 0.72, 0.78], [3.8, 1.8, 1.32, 1.18], [1.8, 1.8, 1.52, 1.35], [0.0, 1.8, 1.48, 1.45], [-1.8, 1.8, 1.42, 1.40], [-3.6, 1.8, 1.32, 1.28], [-5.4, 1.8, 1.18, 1.12], [-6.8, 1.2, 0.96, 0.96]],
@@ -43,8 +43,8 @@ export default {
       { name: 'nose', r: [2.45, 0, 1.62], k: 185000, c: 22000, wheel: true, steer: 1, retract: true },
       { name: 'left', r: [-0.88, -1.18, 1.56], k: 340000, c: 38000, wheel: true, brake: 'L', retract: true },
       { name: 'right', r: [-0.88, 1.18, 1.56], k: 340000, c: 38000, wheel: true, brake: 'R', retract: true },
-      { name: 'belly', r: [0.4, 0, 0.82], k: 350000, c: 35000 },
-      { name: 'tail', r: [-6.6, 0, 0.65], k: 300000, c: 30000 },
+      { name: 'belly', r: [0.4, 0, 0.72], k: 350000, c: 35000 },
+      { name: 'tail', r: [-6.4, 0, 0.18], k: 300000, c: 30000 },
       { name: 'tipL', r: [-0.6, -4.98, 0.05], k: 220000, c: 22000 },
       { name: 'tipR', r: [-0.6, 4.98, 0.05], k: 220000, c: 22000 },
       { name: 'fin', r: [-6.2, 0, -3.15], k: 220000, c: 22000 },
@@ -68,8 +68,10 @@ export default {
   limits: { vne: 800, vno: 650, vfe: 250, vs0: 118, vs1: 128 },
   handbook: {
     source: 'USAF F-16C Block 50 Flight Manual (T.O. 1F-16CJ-1) & NASA TP-1538',
-    handlingKias: 320,
-    takeoff: { flaps: 1.0, rotateKias: 145, vr: 145 },
-    landing: { kias: 142, flaps: 1.0 },
+    handlingKias: 250,
+    loading: [0.54, 0.12],
+    stallAlpha: [25, 6],
+    takeoff: { flaps: 1.0, rotateKias: 145, vr: 145, pitch: 10 },
+    landing: { kias: 142, flaps: 1.0, throttle: 0.49, approachPitch: 5.2, flarePitch: 11.5 },
   },
 };

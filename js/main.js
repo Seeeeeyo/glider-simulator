@@ -14,7 +14,7 @@ import { Sound } from './audio.js';
 import { Input } from './input.js';
 import { Nav, Coupler, loadNavaids } from './nav.js';
 import { Systems } from './systems.js';
-import { SAILPLANES, SMALL_AIRCRAFT, AIRCRAFT, DEFAULT_AIRCRAFT } from './aircraft/index.js';
+import { SAILPLANES, SMALL_AIRCRAFT, FIGHTER_JETS, AIRCRAFT, DEFAULT_AIRCRAFT } from './aircraft/index.js';
 import { live, setImagerySource } from './config.js';
 import { AIRPORTS, resolveAirport, searchWorldPlaces, layoutRunways, pickRunway, RunwayLights, loadRunwayData } from './airports.js';
 import { ThermalField, ThermalVisuals, LaunchSystem, GlideComputer, THERMAL_PRESETS } from './soaring.js';
@@ -91,19 +91,19 @@ const QUALITY_PRESETS = {
   ultra: {
     label: 'Ultra · Native 60–144 FPS',
     targetWidth: 2560, maxWidth: 3840, maxHeight: 2160, maxScale: 2.0,
-    cloudScale: 0.45, sharpness: 0.62, shadowSize: 2048, autoDowngrade: true,
+    cloudScale: 0.60, sharpness: 0.62, shadowSize: 2048, autoDowngrade: true,
     tiles: { errorTarget: 6.0, cacheBytes: Math.round(1.8 * 1024 * 1024 * 1024), dracoWorkers: 8, parseJobs: 10, downloadJobs: 32 },
   },
   high: {
     label: 'High · Crisp',
     targetWidth: 1920, maxWidth: 2560, maxHeight: 1600, maxScale: 1.5,
-    cloudScale: 0.38, sharpness: 0.45, shadowSize: 2048, autoDowngrade: true,
+    cloudScale: 0.50, sharpness: 0.45, shadowSize: 2048, autoDowngrade: true,
     tiles: { errorTarget: 10.0, cacheBytes: Math.round(1.0 * 1024 * 1024 * 1024), dracoWorkers: 6, parseJobs: 8, downloadJobs: 26 },
   },
   balanced: {
     label: 'Balanced · Max FPS',
     targetWidth: 1600, maxWidth: 1920, maxHeight: 1200, maxScale: 1.0,
-    cloudScale: 0.30, sharpness: 0.25, shadowSize: 1024, autoDowngrade: true,
+    cloudScale: 0.42, sharpness: 0.25, shadowSize: 1024, autoDowngrade: true,
     tiles: { errorTarget: 16.0, cacheBytes: 420 * 1024 * 1024, dracoWorkers: 4, parseJobs: 5, downloadJobs: 20 },
   },
 };
@@ -154,6 +154,15 @@ const GA_FAULTS = {
   pitotBlock: { name: 'Pitot tube icing / blockage' },
   flapFail: { name: 'Electric flap motor failure' },
   trimRunaway: { name: 'Elevator trim runaway' },
+};
+const JET_FAULTS = {
+  engineFail: { name: 'Jet flameout (practice airstart with E or forced landing)' },
+  magnetoFail: { name: 'Afterburner blowout (dry military thrust only)' },
+  partialPower: { name: 'Compressor stall / turbine surge' },
+  alternatorFail: { name: 'IDG generator failure (battery reserve)' },
+  pitotBlock: { name: 'Supersonic pitot icing / blockage' },
+  flapFail: { name: 'Flaperon / flap hydraulic fault' },
+  trimRunaway: { name: 'Stabilator pitch trim runaway' },
 };
 
 launch.onRelease = (reason) => {
@@ -231,10 +240,35 @@ const GA_KEYS = [
   [null, 'Esc', 'Aircraft & world menu'],
 ];
 
+const JET_KEYS = [
+  [null, '↑ ↓ ← →', 'Stick / Sidestick (↓ Pull Up · ↑ Push Down · ← → Roll)'],
+  [['KeyW', 'KeyS'], 'W  S', 'Throttle & Afterburner (>84% lights AB!)'],
+  [['KeyA', 'KeyD'], 'A  D', 'Rudder pedals & nosewheel steering'],
+  [['KeyG'], 'G / Btn 4', 'Retractable landing gear up / down'],
+  [['KeyB'], 'B / Btn 5', 'Dorsal speedbrake deploy / retract'],
+  [['KeyF', 'KeyV'], 'F  V', 'Combat / landing flaps'],
+  [['KeyI', 'KeyK'], 'I  K', 'Pitch trim nose down / up'],
+  [null, 'Tab / Btn 2', 'Hold spring-trim'],
+  [null, '. / Space', 'Anti-skid wheel brakes'],
+  [['KeyE'], 'E', 'Jet FADEC starter / fuel cutoff'],
+  [['KeyZ'], 'Z', 'Toggle hands-free Auto-Flight'],
+  [['KeyC'], '1 2 3 4 / C', 'Cockpit · HUD Nose · Chase · Supersonic Fly-By'],
+  [['KeyU'], 'U', 'Metric / Imperial (km/h · m vs kt · ft)'],
+  [['KeyX'], 'X', 'Cross-country GPS waypoints'],
+  [['KeyO'], 'O', 'Wingtip / aerobatic smoke'],
+  [['Slash'], '/', 'Multiplayer & Unicom 122.80'],
+  [['KeyL'], 'L', 'Download .IGC GPS tracklog'],
+  [['KeyQ'], 'Q', 'Set altimeter QNH'],
+  [['KeyR'], 'R', 'Restart flight'],
+  [['KeyP'], 'P', 'Pause'],
+  [null, 'Esc', 'Aircraft & world menu'],
+];
+
 let cachedKeyLayout = null;
 function drawKeys(layout = cachedKeyLayout) {
   if (layout) cachedKeyLayout = layout;
-  const list = S.def && S.def.engine ? GA_KEYS : GLIDER_KEYS;
+  const isJet = !!(S.def && S.def.engine && S.def.engine.jet);
+  const list = isJet ? JET_KEYS : (S.def && S.def.engine ? GA_KEYS : GLIDER_KEYS);
   $('keys').innerHTML = list.map(([codes, label, what]) => {
     const l = codes && cachedKeyLayout ? codes.map((c) => (cachedKeyLayout.get(c) || c.replace('Key', '')).toUpperCase()).join('  ') : label;
     return `<kbd>${l}</kbd><span>${what}</span>`;
@@ -278,6 +312,7 @@ const renderFleetGroup = (title, sub, group) => `
     </div>
   </div>`;
 $('planeGrid').innerHTML =
+  renderFleetGroup('Fighter Jets', `${Object.keys(FIGHTER_JETS).length} supersonic jets`, FIGHTER_JETS) +
   renderFleetGroup('Small Powered Aircraft', `${Object.keys(SMALL_AIRCRAFT).length} piston props`, SMALL_AIRCRAFT) +
   renderFleetGroup('Sailplanes & Gliders', `${Object.keys(SAILPLANES).length} gliders`, SAILPLANES);
 $('planeBtn').onclick = () => { const show = $('planeList').hidden; closePopovers('planeList'); $('planeList').hidden = !show; };
@@ -363,9 +398,9 @@ $('randomSpot').onclick = async () => {
   toast(`Teleported to ${pick.name}`, pick.where, 2.8);
 };
 
-// Sailplane & GA Fault Injection
-function renderFaults(powered) {
-  const map = powered ? GA_FAULTS : GLIDER_FAULTS;
+// Sailplane, GA & Fighter Jet Fault Injection
+function renderFaults(powered, isJet = false) {
+  const map = isJet ? JET_FAULTS : (powered ? GA_FAULTS : GLIDER_FAULTS);
   $('faults').innerHTML = Object.entries(map).map(([k, f]) => `<button type="button" data-f="${k}">${f.name}</button>`).join('') + '<button type="button" data-f="fix">Clear all faults</button>';
 }
 renderFaults(false);
@@ -388,7 +423,8 @@ $('faults').onclick = (e) => {
     toast('Partial Power Loss', 'Rough running · Reduced climb capability', 2.6);
   } else if (f === 'magnetoFail') {
     systems.fail('magneto');
-    toast('Single Magneto Failure', 'Slight RPM drop & roughness', 2.2);
+    const isJet = !!(S.def && S.def.engine && S.def.engine.jet);
+    toast(isJet ? 'Afterburner Inoperative' : 'Single Magneto Failure', isJet ? 'Dry military thrust available · No reheat' : 'Slight RPM drop & roughness', 2.4);
   } else if (f === 'vacuumFail') {
     systems.fail('vacuum');
     toast('Vacuum Pump Failed', 'Attitude & heading gyros spinning down', 2.6);
@@ -617,11 +653,12 @@ function setUnits(u) {
   S.units = u === 'imperial' ? 'imperial' : 'metric';
   try { localStorage.setItem('units', S.units); } catch (e) {}
   const powered = !!(S.def && S.def.engine);
+  const isJet = !!(powered && S.def.engine.jet);
   $('unitsBtn').textContent = S.units === 'metric' ? 'Units: Metric (km/h · m)' : 'Units: Imperial (kt · ft)';
   $('uIas').textContent = S.units === 'metric' ? 'km/h' : 'kt';
   $('uAlt').textContent = S.units === 'metric' ? 'm' : 'ft';
   $('uVs').textContent = S.units === 'metric' ? 'm/s' : (powered ? 'fpm' : 'kt');
-  if ($('uLd')) $('uLd').textContent = powered ? 'rpm' : ':1';
+  if ($('uLd')) $('uLd').textContent = isJet ? 'M' : (powered ? 'rpm' : ':1');
 }
 setUnits(S.units);
 $('unitsBtn').onclick = () => setUnits(S.units === 'metric' ? 'imperial' : 'metric');
@@ -708,25 +745,28 @@ function updateAutoFlight(dt) {
   }
 
   // Look-ahead terrain avoidance so Auto-Flight steers smoothly around mountain walls
+  const isJet = !!(powered && S.def.engine.jet);
   const pe = fm.pos[1], pn = fm.pos[0], hdg = o.heading;
-  const lookDists = powered ? [550, 1250, 2200, 3400] : [400, 950, 1700, 2600];
+  const lookDists = isJet ? [1100, 2400, 4200, 6500] : (powered ? [550, 1250, 2200, 3400] : [400, 950, 1700, 2600]);
+  const sideDists = isJet ? [1200, 2800, 4800] : [600, 1400, 2300];
+  const minClear = isJet ? 680 : 420;
   const clearFwd = o.alt - maxTerrainAlong(pe, pn, hdg, lookDists);
-  const clearLeft = o.alt - maxTerrainAlong(pe, pn, hdg - 0.75, [600, 1400, 2300]);
-  const clearRight = o.alt - maxTerrainAlong(pe, pn, hdg + 0.75, [600, 1400, 2300]);
+  const clearLeft = o.alt - maxTerrainAlong(pe, pn, hdg - 0.75, sideDists);
+  const clearRight = o.alt - maxTerrainAlong(pe, pn, hdg + 0.75, sideDists);
 
-  if (clearFwd < 420) {
+  if (clearFwd < minClear) {
     if (!S.autoAvoidDir) S.autoAvoidDir = clearLeft >= clearRight ? -1 : 1;
-    turnRate = S.autoAvoidDir * 0.24;
-    if (powered) ap.alt = Math.max(ap.alt, o.alt + 140 * dt);
+    turnRate = S.autoAvoidDir * (isJet ? 0.20 : 0.24);
+    if (powered) ap.alt = Math.max(ap.alt, o.alt + (isJet ? 320 : 140) * dt);
   } else {
     S.autoAvoidDir = 0;
-    if (turnRate > 0 && clearRight < 380) turnRate = clearLeft > 420 ? -0.14 : 0;
-    else if (turnRate < 0 && clearLeft < 380) turnRate = clearRight > 420 ? 0.14 : 0;
+    if (turnRate > 0 && clearRight < minClear - 40) turnRate = clearLeft > minClear ? -0.14 : 0;
+    else if (turnRate < 0 && clearLeft < minClear - 40) turnRate = clearRight > minClear ? 0.14 : 0;
   }
 
   ap.heading = (ap.heading + turnRate * dt + Math.PI * 2) % (Math.PI * 2);
   if (powered) {
-    fm.ctl.throttle = clearFwd < 420 ? 0.92 : 0.76;
+    fm.ctl.throttle = clearFwd < minClear ? (isJet ? 0.86 : 0.92) : (isJet ? 0.66 : 0.76);
     fm.ctl.spoiler = 0;
   } else {
     ap.ias = targetIas;
@@ -802,7 +842,7 @@ function releaseTow() {
     // Check if a powered multiplayer player is nearby on the ground (< 180 m) -> hook onto them!
     let nearPlayerTug = null, bestD = 180;
     for (const p of mp.peers.values()) {
-      if (p.hasState && p.def && p.def.engine && p.distM < bestD) {
+      if (p.hasState && p.def && p.def.engine && !p.def.engine.jet && p.distM < bestD) {
         bestD = p.distM;
         nearPlayerTug = p;
       }
@@ -928,6 +968,7 @@ function applyTime() {
 
 function syncAircraftUI(def) {
   const powered = !!(def && def.engine);
+  const isJet = !!(powered && def.engine.jet);
   const startSeg = $('startSeg');
   if (startSeg) {
     if (powered && S.startMode === 'winch') S.startMode = 'aerotow';
@@ -940,12 +981,12 @@ function syncAircraftUI(def) {
     }
   }
   if ($('varioBtn')) $('varioBtn').hidden = powered;
-  if ($('axisAbName')) $('axisAbName').innerHTML = powered ? 'Throttle <em>GP6/7</em>' : 'Airbrake <em>GP6/7</em>';
+  if ($('axisAbName')) $('axisAbName').innerHTML = isJet ? 'Throttle / AB <em>GP6/7</em>' : (powered ? 'Throttle <em>GP6/7</em>' : 'Airbrake <em>GP6/7</em>');
   for (const b of $('planeGrid').querySelectorAll('button[data-id]')) {
     b.classList.toggle('on', b.dataset.id === def.id);
   }
   setUnits(S.units);
-  renderFaults(powered);
+  renderFaults(powered, isJet);
   drawKeys();
 }
 
@@ -1040,6 +1081,7 @@ function place() {
   S.autoFlightT = 0;
   syncAutoBtn();
   input.bias = 0;
+  input.jetSpeedbrake = false;
   const def = S.def;
   const powered = !!(def && def.engine);
   fm.fuel = powered ? (def.mass.fuel ?? (def.mass.fuelMax ? Math.round(def.mass.fuelMax * 0.75) : 60)) : 0;
@@ -1069,7 +1111,9 @@ function place() {
       }
     } else {
       const d = 1500, gh = S.terrain.heightAt(dep.e, dep.n);
-      const alt = Math.max(dep.elev + 850, gh + 750);
+      let alt = Math.max(dep.elev + 850, gh + 750);
+      const low = S.weather.clouds.low;
+      if (low.cover > 0.68 && alt > low.base - 90 && alt < low.top + 80 && low.base - 140 > gh + 220) alt = low.base - 140;
       fm.reset({ n: dep.n - uy * d, e: dep.e - ux * d, alt, heading: dep.heading, speed: vCruise, pitch: 0.02, running: powered, throttle: powered ? 0.75 : 0 });
     }
   } else if (S.startMode === 'aerotow') {
@@ -1116,12 +1160,16 @@ function place() {
       S.terrain.heightAt(se, sn),
       maxTerrainAlong(se, sn, dep.heading, [800, 1800, 3000]),
     );
-    const aglTarget = S.startMode === 'demo' ? (powered ? 920 : 1450) : (powered ? 780 : 950);
-    const alt = Math.max(dep.elev + aglTarget, gh + (S.startMode === 'demo' ? (powered ? 720 : 1050) : (powered ? 620 : 820)));
-    fm.reset({ n: sn, e: se, alt, heading: dep.heading, speed: vCruise / Math.sqrt(air.atmosphere(alt).rho / 1.225), pitch: 0.02, running: powered, throttle: powered ? 0.76 : 0 });
+    const isJet = !!(powered && def.engine.jet);
+    const cruiseThr = isJet ? 0.66 : (powered ? 0.76 : 0);
+    const aglTarget = S.startMode === 'demo' ? (isJet ? 1350 : (powered ? 920 : 1450)) : (isJet ? 1150 : (powered ? 780 : 950));
+    let alt = Math.max(dep.elev + aglTarget, gh + (S.startMode === 'demo' ? (isJet ? 1050 : (powered ? 720 : 1050)) : (isJet ? 900 : (powered ? 620 : 820))));
+    const low = S.weather.clouds.low;
+    if (low.cover > 0.68 && alt > low.base - 90 && alt < low.top + 80 && low.base - 150 > gh + 280) alt = low.base - 150;
+    fm.reset({ n: sn, e: se, alt, heading: dep.heading, speed: vCruise / Math.sqrt(air.atmosphere(alt).rho / 1.225), pitch: 0.02, running: powered, throttle: cruiseThr });
     if (def.gear && def.gear.retractable) { fm.ctl.gear = 0; fm.gearPos = 0; }
     trimTo(vCruise, 0);
-    fm.ctl.throttle = powered ? 0.76 : 0; fm.ctl.spoiler = 0;
+    fm.ctl.throttle = cruiseThr; fm.ctl.spoiler = 0;
     if (S.startMode === 'demo' && S.mode === 'fly') setAutoFlight(true, false);
   }
 
@@ -1158,9 +1206,10 @@ async function startFlight() {
     toast(powered ? `Auto-Flight Scenic Cruise · ${S.def.name}` : 'Auto-Flight Scenic Soaring', 'Hands-free flight · Press 1–4 to switch cameras (Cockpit, Nose, Chase, Fly-By) or Z for manual', 4.8);
   } else if (S.startMode === 'aerotow') {
     if (powered) {
+      const isJet = !!S.def.engine.jet;
       const vrKt = (S.def.handbook && S.def.handbook.takeoff && S.def.handbook.takeoff.vr) || Math.round(S.def.limits.vs1 * 1.15);
       const vrStr = S.units === 'metric' ? `${Math.round(vrKt * 1.852)} km/h` : `${vrKt} kt`;
-      toast(`Runway ${S.dep.id} · Ready for Takeoff`, `Hold W for full throttle · Rotate smoothly at ${vrStr}`, 4.8);
+      toast(`Runway ${S.dep.id} · Ready for Takeoff`, isJet ? `Hold W for Afterburner · Rotate at ${vrStr} · Press G for Gear Up` : `Hold W for full throttle · Rotate smoothly at ${vrStr}`, 4.8);
     } else {
       toast(`Aerotow · Runway ${S.dep.id}`, 'Follow the Robin DR400 · Press Y or Tow Release knob at altitude', 4.5);
     }
@@ -1212,7 +1261,11 @@ function toggleGearOrView() {
 }
 
 function toggleBallastOrAux() {
-  if (S.def.mass && S.def.mass.ballastMax > 0 && fm.ballast > 0) {
+  if (S.def && S.def.engine && S.def.engine.jet) {
+    input.jetSpeedbrake = !input.jetSpeedbrake;
+    sound.clunk(0.5);
+    toast(input.jetSpeedbrake ? 'Speedbrake Deployed' : 'Speedbrake Retracted', input.jetSpeedbrake ? 'High-drag deceleration active' : 'Clean supersonic profile', 1.6);
+  } else if (S.def.mass && S.def.mass.ballastMax > 0 && fm.ballast > 0) {
     S.dumpingBallast = !S.dumpingBallast;
     toast(S.dumpingBallast ? 'Dumping Water Ballast' : 'Ballast Valves Closed', `${Math.round(fm.ballast)} kg remaining`, 1.8);
   } else {
@@ -1341,7 +1394,7 @@ function renderMpUi() {
       ? (p.distM < 1000 ? `${Math.round(p.distM)} m` : `${(p.distM / 1000).toFixed(1)} km`)
       : (p.aptName || p.apt || 'Online');
     const altStr = p.hasState ? (metric ? ` · ${Math.round(p.alt)} m` : ` · ${Math.round(p.alt / FT)} ft`) : '';
-    const canTowBehind = !!(p.def && p.def.engine);
+    const canTowBehind = !!(p.def && p.def.engine && !p.def.engine.jet);
     cards.push(`
       <div class="mp-peer-card">
         <div class="mp-peer-info">
@@ -1599,15 +1652,16 @@ function handleKeys() {
       case 'KeyY': if (!S.def.engine) releaseTow(); break;
       case 'KeyE':
         if (S.def && S.def.engine) {
-          if (fm.out.firing && fm.rpm > 450 && S.starterT <= 0) {
+          const isJet = !!S.def.engine.jet;
+          if (fm.out.firing && fm.rpm > (isJet ? 40 : 450) && S.starterT <= 0) {
             fm.ctl.mags = false;
             systems.sw.magnetos = 0;
-            toast('Magnetos OFF', 'Press E to engage starter & magnetos', 2.0);
+            toast(isJet ? 'Fuel Cutoff · Turbine Spooling Down' : 'Magnetos OFF', 'Press E to engage starter & ignition', 2.0);
           } else {
             fm.ctl.mags = true;
             systems.sw.magnetos = 3;
-            S.starterT = 1.6;
-            toast('Starter Engaged', 'Magnetos BOTH · Cranking engine…', 1.8);
+            S.starterT = isJet ? 2.8 : 1.6;
+            toast(isJet ? 'FADEC Starter Engaged' : 'Starter Engaged', isJet ? 'Spooling N1 & lighting turbine…' : 'Magnetos BOTH · Cranking engine…', 1.8);
           }
         }
         break;
@@ -1799,6 +1853,7 @@ function updateHud(dt) {
   hudT -= dt; if (hudT > 0) return; hudT = 0.09;
   const o = fm.out, c = fm.ctl, ind = systems.ind;
   const powered = !!(S.def && S.def.engine);
+  const isJet = !!(powered && S.def.engine.jet);
   const metric = S.units !== 'imperial';
   $('hIas').textContent = Math.round(ind.ias * (metric ? 3.6 : 1 / KT));
   $('hAlt').textContent = Math.round(ind.altInd * (metric ? 1 : 1 / FT));
@@ -1812,7 +1867,7 @@ function updateHud(dt) {
       hTe.textContent = (fpm >= 0 ? '+' : '') + fpm;
     }
     hTe.className = vsRaw > 0.6 ? 'climb' : vsRaw < -2.0 ? 'sink' : '';
-    $('hLd').textContent = Math.round(o.rpm);
+    $('hLd').textContent = isJet ? (o.mach || 0).toFixed(2) : Math.round(o.rpm);
   } else {
     const teDisp = glide.te * (metric ? 1 : 1 / KT);
     hTe.textContent = (teDisp >= 0 ? '+' : '') + teDisp.toFixed(1);
@@ -1835,13 +1890,19 @@ function updateHud(dt) {
   const aglVal = Math.round(Math.max(0, o.agl) * (metric ? 1 : 1 / FT));
   bits.push(`AGL ${aglVal}${metric ? 'm' : 'ft'}`);
   if (powered) {
-    bits.push(`<em>THR ${Math.round(c.throttle * 100)}%</em>`);
+    if (isJet) {
+      bits.push(o.afterburner > 0.04 ? `<em>AB ${Math.round(o.afterburner * 100)}%</em>` : `<em>N1 ${Math.round(o.rpm)}%</em>`);
+      bits.push(`${(o.gLoad ?? 1).toFixed(1)}G`);
+      if (c.spoiler > 0.04) bits.push(`<i>SpdBrk ${Math.round(c.spoiler * 100)}%</i>`);
+    } else {
+      bits.push(`<em>THR ${Math.round(c.throttle * 100)}%</em>`);
+    }
     if (S.def.wing.flap && o.flapPos > 0.03) {
       const fMax = S.def.wing.flap.max ?? (S.def.wing.flap.detents ? S.def.wing.flap.detents[S.def.wing.flap.detents.length - 1] : 30);
       bits.push(`Flaps ${Math.round(o.flapPos * fMax)}°`);
     }
     bits.push(`Fuel ${Math.round(fm.fuel)}kg`);
-    if (!o.firing && o.rpm < 300) bits.push('<i>Engine Stopped (E)</i>');
+    if (!o.firing && o.rpm < (isJet ? 25 : 300)) bits.push('<i>Engine Stopped (E)</i>');
   } else {
     if (Math.abs(air.totalLift) > 0.25 && !o.onGround) {
       const kind = Math.abs(air.thermalLift) >= Math.abs(air.ridgeLift) ? 'Thermal' : 'Ridge';
@@ -2130,7 +2191,8 @@ function frame(now) {
 
   // Aircraft, 3D cockpit & navigation / glide computer
   const powered = !!(S.def && S.def.engine);
-  aircraft.update(o, c, (flying || (powered && o.rpm > 50)) ? dt : 0, now / 1000, atm.night, illum, fm.gearPos);
+  const isJet = !!(powered && S.def.engine.jet);
+  aircraft.update(o, c, (flying || (powered && o.rpm > (isJet ? 15 : 50))) ? dt : 0, now / 1000, atm.night, illum, fm.gearPos);
   cockpit.group.visible = inside;
   cockpit.setCanopyOnly(S.view === 'canopy');
   aircraft.glass.material.opacity = inside ? 0.05 : 0.26;
@@ -2159,7 +2221,8 @@ function frame(now) {
     windSpd: windNow.spd, windFrom: windNow.dir,
     cfgLabel, units: S.units, turb: Math.min(1, air.sigma / 2.5),
     trimHeld: input.trimHeld, towPull: false,
-    powered, rpm: o.rpm, throttle: c.throttle, mixture: c.mixture, fuelKg: fm.fuel,
+    powered, jet: isJet, mach: o.mach, afterburner: o.afterburner, gLoad: o.gLoad,
+    rpm: o.rpm, throttle: c.throttle, mixture: c.mixture, fuelKg: fm.fuel,
     ind: systems.ind,
   }, atm.night, exposure);
 
@@ -2183,18 +2246,20 @@ function frame(now) {
       const d = nearCam.position.length();
       const vr = S.lastDist != null && dt > 0 ? (d - S.lastDist) / dt : 0;
       S.lastDist = d;
-      doppler = THREE.MathUtils.clamp(343 / (343 + vr), 0.7, 1.4);
-      distance = THREE.MathUtils.clamp(45 / d, 0.04, 1);
+      doppler = THREE.MathUtils.clamp(343 / Math.max(120, 343 + vr), 0.55, isJet ? 2.1 : 1.4);
+      distance = THREE.MathUtils.clamp((isJet ? 95 : 45) / d, 0.04, 1);
     } else S.lastDist = null;
     sound.setLevel(S.paused ? 0 : 0.9);
-    // Piston engine + propeller synthesis (player GA aircraft or AI/Player aerotow tug ahead)
+    // Piston engine + propeller OR turbofan + afterburner synthesis
     const tugAudible = !powered && launch.attached && (launch.mode === 'aerotow' || launch.mode === 'mp_aerotow') ? 0.24 : 0;
-    const nCyl = powered && S.def.engine.gross > 700 ? 6 : 4;
+    const nCyl = powered && !isJet && S.def.engine.gross > 700 ? 6 : 4;
     const nBlades = powered && S.def.prop && S.def.prop.blades ? S.def.prop.blades : 2;
     sound.update({
       rpm: powered ? o.rpm : (tugAudible ? launch.tug.rpm : 0),
       load: powered ? (0.14 + 0.86 * c.throttle) : (tugAudible ? 0.6 : 0),
       firing: powered ? (o.firing ? 1 : 0) : (tugAudible ? 1 : 0),
+      jet: isJet ? 1 : 0,
+      afterburner: isJet ? (o.afterburner || 0) : 0,
       cylinders: nCyl,
       blades: nBlades,
       suppressVario: powered,

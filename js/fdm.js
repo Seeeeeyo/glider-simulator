@@ -434,12 +434,12 @@ export class FlightModel {
         : (startActive ? 28 : windN1);
       const spoolTau = firing ? (this.rpm < idleN1 ? 1.8 : (ENG.spoolTau ?? 0.85)) : (startActive ? 2.2 : 4.5);
       this.rpm = Math.max(0, this.rpm + (wantN1 - this.rpm) * Math.min(1, dt / spoolTau));
-      const wantAb = firing && fx.power > 0.7 && !fx.noAb && this.rpm > 94 ? abCmd : 0;
+      const wantAb = firing && fx.power > 0.7 && !fx.noAb && !(c.park && o.onGround) && this.rpm > 94 ? abCmd : 0;
       this.ab += (wantAb - this.ab) * Math.min(1, dt / (wantAb > this.ab ? 0.22 : 0.12));
       const rough = fx.rough > 0 ? 1 - fx.rough * (0.5 + 0.5 * Math.sin(this.time * 47) * Math.sin(this.time * 13.7)) : 1;
       const coreFrac = clamp((this.rpm - idleN1) / Math.max(1, 100 - idleN1), 0, 1);
       const idleFrac = ENG.idleFrac ?? 0.032;
-      const dryT = ENG.thrustMil * (idleFrac + (1 - idleFrac) * Math.pow(coreFrac, 1.75));
+      const dryT = ENG.thrustMil * (idleFrac + (1 - idleFrac) * Math.pow(coreFrac, 2.35)) * (c.park && o.onGround ? 0.36 : 1);
       const abT = (ENG.thrustAb - ENG.thrustMil) * this.ab;
       const machCap = ENG.machMax ?? 2.0;
       const ram = 1 + (ENG.ramGain ?? 0.36) * Math.pow(Math.min(mach, 1.8), 1.65);
@@ -512,14 +512,14 @@ export class FlightModel {
     let pitchCmd = c.pitch, rollCmd = c.roll, yawCmd = c.yaw;
     if (FBW) {
       const qBar = 0.5 * rho * V * V;
-      const qSched = clamp((FBW.qRef || 16000) / Math.max(qBar, 1), 0.11, 1);
+      const qSched = clamp((FBW.qRef || 22000) / Math.max(qBar, 1), 0.16, 1);
       const gCur = o.gLoad || 1;
       const maxG = FBW.maxG ?? 9.0, minG = FBW.minG ?? -3.2;
       if (pitchCmd > 0 && gCur > maxG - 1.5) pitchCmd *= clamp((maxG - gCur) / 1.5, 0.08, 1);
       else if (pitchCmd < 0 && gCur < minG + 1.0) pitchCmd *= clamp((gCur - minG) / 1.0, 0.08, 1);
-      pitchCmd = clamp(pitchCmd * Math.max(0.14, qSched) - (FBW.pitchDamper ?? 0.30) * q * Math.sqrt(qSched), -1, 1);
-      rollCmd = clamp(rollCmd * Math.max(0.20, Math.sqrt(qSched)) - (FBW.rollDamper ?? 0.12) * p * qSched, -1, 1);
-      yawCmd = clamp(yawCmd * Math.max(0.18, qSched) + (FBW.yawBeta ?? 0.8) * beta - (FBW.yawDamper ?? 0.50) * r, -1, 1);
+      pitchCmd = clamp(pitchCmd - (FBW.pitchDamper ?? 0.16) * q * Math.sqrt(qSched), -1, 1);
+      rollCmd = clamp(rollCmd * Math.max(0.28, Math.sqrt(qSched)) - (FBW.rollDamper ?? 0.12) * p * qSched, -1, 1);
+      yawCmd = clamp(yawCmd * Math.max(0.22, qSched) + (FBW.yawBeta ?? 0.8) * beta - (FBW.yawDamper ?? 0.50) * r, -1, 1);
     }
     const de = clamp(-pitchCmd * (pitchCmd > 0 ? CTL.elevUp : CTL.elevDown) - clamp(c.trim + fx.trimOffset, -1, 1) * CTL.trim, -CTL.elevUp, CTL.elevDown) * D2R; // + = trailing edge down
     const dr = clamp(yawCmd + this.rig.yaw, -1, 1) * CTL.rudder * D2R;
@@ -670,7 +670,7 @@ export class FlightModel {
       const lu = u + q * rz - r * ry - el.wake[0] + el.wash * 2 * vi;       // propwash
       const lv = v + r * rx - p * rz - el.wake[1] - el.swirl * 0.55 * swirl;    // the spiralling slipstream strikes the left of the fin
       const lw = w + p * ry - q * rx - el.wake[2];
-      const a0 = el.alpha0 - el.elev * de + el.rud * dr + (el.canard ? 0.52 * clamp(alpha, -0.1, 0.55) : 0);
+      const a0 = el.alpha0 - el.elev * de + el.rud * dr + (el.canard ? 0.10 * clamp(alpha, -0.1, 0.45) : 0);
       const cx = el.c[0], cy = el.c[1], cz = el.c[2], nx = el.n[0], ny = el.n[1], nz = el.n[2];
       const vc = lu * cx + lv * cy + lw * cz;
       const vn = lu * nx + lv * ny + lw * nz;

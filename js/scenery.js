@@ -643,7 +643,14 @@ export class Scenery {
       const want = (this.buildings && c.b === 'none') || (this.trees && c.t === 'none' && c.d < R_TREES);
       if (!want) continue;
       const en = this.vt.want(z, c.x, c.y, c.d + 400);
-      if (en.state !== 'ready' || T.levelAt(c.ce, c.cn) < Math.min(12, z)) continue;
+      const minLvl = Math.min(
+        T.levelAt(c.ce, c.cn),
+        T.levelAt(c.e0 + 8, c.n0 + 8),
+        T.levelAt(c.e1 - 8, c.n0 + 8),
+        T.levelAt(c.e0 + 8, c.n1 - 8),
+        T.levelAt(c.e1 - 8, c.n1 - 8),
+      );
+      if (en.state !== 'ready' || minLvl < Math.min(12, z)) continue;
       if (this.buildings && c.b === 'none' && (this.verts < VERT_BUDGET || c.d < 1200)) { c.b = 'job'; this.addJob(c.d + 200, this.buildingJob(c, en)); }
       if (this.trees && c.t === 'none' && c.d < R_TREES) { c.t = 'job'; this.addJob(c.d + 600, this.treeJob(c, en)); }
     }

@@ -14,15 +14,15 @@ const HOURLY = [
 ];
 
 function cloudLayers(elev, tempC, dewC, low, mid, high, precip, code) {
-  const lcl = Math.min(2600, Math.max(180, 125 * (tempC - dewC)));
+  const lcl = Math.min(2600, Math.max(220, 125 * (tempC - dewC)));
   const storm = code >= 95;
-  const base = elev + (precip > 0.2 ? Math.min(lcl, 700) : lcl);
-  const thick = storm ? 3200 : precip > 0.2 ? 1700 : low > 0.8 ? 650 : 700 + 600 * low;
+  const base = elev + (precip > 0.2 ? Math.min(lcl, 750) : lcl);
+  const thick = storm ? 3400 : precip > 0.2 ? 1850 : low > 0.8 ? 780 : 980 + 820 * low;
   const top = base + thick;
   const midBase = Math.max(top + 700, elev + 3300);
   return {
-    low: { base, top, cover: low, density: low > 0.8 ? 0.0055 : 0.0075 },
-    mid: { base: midBase, top: midBase + 650, cover: mid * 0.9 },
+    low: { base, top, cover: low, density: low > 0.8 ? 0.0068 : 0.0096 },
+    mid: { base: midBase, top: midBase + 720, cover: mid * 0.92 },
     high,
   };
 }
@@ -66,7 +66,7 @@ export async function fetchLive(lat, lon, elev) {
 export const PRESETS = {
   clear:    { tempC: 20, dewC: 5,  wind: [[10, 250, 3.0], [1500, 265, 6.5], [3000, 275, 11]], gust: 4.0, vis: 120000, low: 0.05, mid: 0,   high: 0.15, precip: 0, convective: 0.85 },
   fair:     { tempC: 23, dewC: 10, wind: [[10, 240, 4.5], [1500, 255, 9.5], [3000, 270, 15]], gust: 6.5, vis: 55000,  low: 0.34, mid: 0.0, high: 0.25, precip: 0, convective: 1.25 },
-  overcast: { tempC: 13, dewC: 8.5, wind: [[10, 210, 7.5], [1500, 225, 16], [3000, 240, 24]], gust: 11,  vis: 18000,  low: 0.92, mid: 0.6, high: 0.5,  precip: 0, convective: 0.45 },
+  overcast: { tempC: 15, dewC: 7.4, wind: [[10, 210, 7.5], [1500, 225, 16], [3000, 240, 24]], gust: 11,  vis: 22000,  low: 0.92, mid: 0.6, high: 0.5,  precip: 0, convective: 0.45 },
   wave:     { tempC: 14, dewC: 3,  wind: [[10, 270, 8.5], [1500, 275, 19], [3500, 280, 29]], gust: 13,  vis: 85000,  low: 0.18, mid: 0.45, high: 0.35, precip: 0, convective: 0.75 },
   storm:    { tempC: 15, dewC: 13, wind: [[10, 190, 11],  [1500, 215, 21], [3000, 235, 29]], gust: 19,  vis: 6000,   low: 1.0,  mid: 0.9, high: 0.8,  precip: 6, convective: 1.7, code: 95 },
 };

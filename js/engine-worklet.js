@@ -18,14 +18,19 @@ class FlightSound extends AudioWorkletProcessor {
     this.p = {
       rpm: 0, load: 0, firing: 0, speed: 0, interior: 1, roll: 0, stall: 0, flap: 0,
       rain: 0, starter: 0, doppler: 1, turb: 0, distance: 1, scrape: 0,
-      cylinders: 4, blades: 2,
+      cylinders: 4, blades: 2, jet: 0, afterburner: 0,
       spoiler: 0, te: 0, varioOn: 1, stfMode: 0, stfErr: 0, circling: 0, slip: 0, gStress: 0, flarm: 0,
     };
     this.s = { ...this.p };
     this.port.onmessage = (e) => {
       if (e.data.touch) { this.chirp = Math.min(1, e.data.touch); this.thump = Math.min(1, e.data.touch * 1.2); }
       else if (e.data.clunk) { this.latch = Math.min(1.2, e.data.clunk); this.thump = Math.max(this.thump, 0.75 * e.data.clunk); }
-      else Object.assign(this.p, e.data);
+      else {
+        if (e.data.afterburner > 0.08 && this.p.afterburner <= 0.08) {
+          this.thump = Math.max(this.thump, 0.95);
+        }
+        Object.assign(this.p, e.data);
+      }
     };
     this.crank = 0; this.cyl = 0; this.exc = 0;
     this.cylAmp = [1.0, 0.84, 0.95, 0.78, 0.91, 0.86];
@@ -38,6 +43,8 @@ class FlightSound extends AudioWorkletProcessor {
     this.hornEnv = 0; this.flapEnv = 0;
     this.varioPh = 0; this.varioCadence = 0; this.varioEnv = 0;
     this.flarmPh = 0; this.flarmCad = 0; this.creakEnv = 0;
+    this.jetPh1 = 0; this.jetPh2 = 0;
+    this.jetLow = new SVF(); this.jetMid = new SVF(); this.jetAb = new SVF();
   }
   process(_, outputs) {
     const out = outputs[0], L = out[0], R = out[1] || out[0];
@@ -59,6 +66,14 @@ class FlightSound extends AudioWorkletProcessor {
     const beta = 0.3 + 1.9 * rpmN * rpmN;
     const engGain = (0.55 + 0.45 * s.load) * (0.5 + 0.5 * Math.min(1, s.rpm / 800));
     const fire = s.firing > 0.5 ? 0.35 + 0.65 * s.load : 0.10;
+    const isJet = s.jet > 0.5;
+    const fJetLow = fz(135 * s.doppler), fJetMid = fz(480 * s.doppler), fJetAb = fz(78 * s.doppler);
+    const jetN1 = Math.min(1.08, Math.max(0, s.rpm / 100));
+    const jetFanHz = (420 + 1880 * jetN1) * s.doppler;
+    const jetCoreGain = Math.pow(Math.max(0, (s.rpm - 18) / 82), 1.7) * (0.28 + 0.42 * s.load) * (0.65 + 0.45 * (1 - s.interior));
+    const jetWhineGain = Math.sin(Math.min(1, jetN1) * Math.PI * 0.82) * (0.045 + 0.035 * (1 - s.interior)) * (s.rpm > 12 ? 1 : 0);
+    const abLevel = Math.max(0, s.afterburner);
+
     const dist = s.distance;
 
     // Electronic Total-Energy variometer OR MacCready Speed-to-Fly (STF) audio
@@ -91,30 +106,50 @@ class FlightSound extends AudioWorkletProcessor {
     for (let i = 0; i < n; i++) {
       const rpm = rpm0 + (s.rpm - rpm0) * (i / n);
       const w1 = Math.random() * 2 - 1, w2 = Math.random() * 2 - 1;
-      // ---- engine (4- or 6-cylinder horizontally-opposed piston & 2/3-blade prop)
+      // ---- engine: low-bypass afterburning turbofan OR 4-/6-cylinder piston & prop
       let core = 0;
-      const nCyl = s.cylinders >= 5 ? 6 : 4;
-      const pulsesPerRev = nCyl * 0.5;
-      const nBlades = s.blades >= 2.5 ? 3 : 2;
-      if (rpm > 5) {
-        const before = Math.floor(this.crank * pulsesPerRev);
-        this.crank += (rpm / 60 / sr) * s.doppler;
-        if (Math.floor(this.crank * pulsesPerRev) !== before) {
-          this.cyl = (this.cyl + 1) % nCyl;
-          this.exc += this.cylAmp[this.cyl] * fire * (0.9 + 0.2 * Math.random());
+      if (isJet) {
+        if (rpm > 5) {
+          this.jetPh1 = (this.jetPh1 + jetFanHz / sr) % 1;
+          this.jetPh2 = (this.jetPh2 + (jetFanHz * 1.618) / sr) % 1;
+          const whine = (Math.sin(this.jetPh1 * TWO_PI) * 0.72 + Math.sin(this.jetPh1 * TWO_PI * 2) * 0.20 + Math.sin(this.jetPh2 * TWO_PI) * 0.16) * jetWhineGain;
+          const roar = (this.jetLow.run(w1, fJetLow, 0.55) * 1.15 + this.jetMid.run(w2, fJetMid, 0.70) * 0.68) * jetCoreGain;
+          let abSig = 0;
+          if (abLevel > 0.01) {
+            const sub = this.jetAb.run(w1 + w2 * 0.5, fJetAb, 0.42);
+            const crackle = Math.tanh((w1 * w2 * 3.8) * (1 + abLevel * 2.2)) * 0.24;
+            abSig = (sub * 1.35 + crackle * (0.45 + 0.55 * (1 - s.interior))) * abLevel * 0.62;
+          }
+          core = whine + roar + abSig;
         }
-        if (this.crank > 1024) this.crank -= 1024;
-        this.exc *= pulseDecay;
-        const e = this.exc;
-        const eng = (this.r1.run(e, f1, 0.35) * 0.95 + this.r2.run(e, f2, 0.28) * 0.55 + this.r3.run(e, f3, 0.4) * 0.28) * engGain;
-        const bp = this.crank * nBlades * TWO_PI;
-        const prop = Math.sin(bp + beta * Math.sin(bp)) * propAmp * (1 + 0.08 * Math.sin(this.crank * Math.PI));
-        const mech = this.mech.run(w1, fm, 0.9) * 0.035 * rpmN;
-        core = eng * 0.42 + prop + mech;
-      }
-      if (s.starter > 0.2) {
-        this.startPh = (this.startPh + (195 + 0.14 * rpm) / sr) % 1;
-        core += (Math.sin(this.startPh * TWO_PI) * 0.65 + Math.sin(this.startPh * TWO_PI * 3) * 0.35) * 0.09 * s.starter;
+        if (s.starter > 0.2) {
+          this.startPh = (this.startPh + (320 + 12 * rpm) / sr) % 1;
+          core += Math.sin(this.startPh * TWO_PI) * 0.05 * s.starter;
+        }
+      } else {
+        const nCyl = s.cylinders >= 5 ? 6 : 4;
+        const pulsesPerRev = nCyl * 0.5;
+        const nBlades = s.blades >= 2.5 ? 3 : 2;
+        if (rpm > 5) {
+          const before = Math.floor(this.crank * pulsesPerRev);
+          this.crank += (rpm / 60 / sr) * s.doppler;
+          if (Math.floor(this.crank * pulsesPerRev) !== before) {
+            this.cyl = (this.cyl + 1) % nCyl;
+            this.exc += this.cylAmp[this.cyl] * fire * (0.9 + 0.2 * Math.random());
+          }
+          if (this.crank > 1024) this.crank -= 1024;
+          this.exc *= pulseDecay;
+          const e = this.exc;
+          const eng = (this.r1.run(e, f1, 0.35) * 0.95 + this.r2.run(e, f2, 0.28) * 0.55 + this.r3.run(e, f3, 0.4) * 0.28) * engGain;
+          const bp = this.crank * nBlades * TWO_PI;
+          const prop = Math.sin(bp + beta * Math.sin(bp)) * propAmp * (1 + 0.08 * Math.sin(this.crank * Math.PI));
+          const mech = this.mech.run(w1, fm, 0.9) * 0.035 * rpmN;
+          core = eng * 0.42 + prop + mech;
+        }
+        if (s.starter > 0.2) {
+          this.startPh = (this.startPh + (195 + 0.14 * rpm) / sr) % 1;
+          core += (Math.sin(this.startPh * TWO_PI) * 0.65 + Math.sin(this.startPh * TWO_PI * 3) * 0.35) * 0.09 * s.starter;
+        }
       }
       // ---- airflow & Schempp-Hirth airbrake roar
       this.slow += (w2 - this.slow) * 0.0008;
@@ -171,9 +206,11 @@ class FlightSound extends AudioWorkletProcessor {
           flarmSig = Math.sin(this.flarmPh * TWO_PI) * 0.055;
         }
       }
-      // ---- subtle fiberglass spar creak under high G-load (> 1.7G)
+      // ---- subtle fiberglass spar creak (sailplanes) or high-G LEX vortex buffet (jets)
       this.creakEnv += ((s.gStress > 0.15 ? s.gStress : 0) - this.creakEnv) * 0.002;
-      const creak = this.creakEnv > 0.01 ? Math.sin((this.varioPh * 0.35 + this.slow * 14) * TWO_PI) * this.rumble.low * this.creakEnv * 0.28 : 0;
+      const creak = this.creakEnv > 0.01
+        ? (isJet ? this.rumble.low * Math.min(1.2, this.creakEnv * 0.14) : Math.sin((this.varioPh * 0.35 + this.slow * 14) * TWO_PI) * this.rumble.low * this.creakEnv * 0.28)
+        : 0;
       // ---- rain on canopy
       this.rainLp += (w1 - this.rainLp) * 0.35;
       const rain = (w1 - this.rainLp) * s.rain * 0.10;

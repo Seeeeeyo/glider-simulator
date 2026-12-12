@@ -19,6 +19,144 @@ const EMPTY_BMP_PROMISE = typeof createImageBitmap === 'function' && typeof Imag
 const IMG_URL = (z, x, y) => live.source.url.replace('{z}', z).replace('{x}', x).replace('{y}', y);
 const DEM_URL = (z, x, y) => `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
 
+// Remove isolated 1- to 2-pixel DEM impulse needles (e.g. SRTM urban radar spikes or canvas LSB farbling)
+// while preserving real mountain ridges & peaks (which stay high along at least one neighbour axis).
+export function despikeDem(out, S = 256) {
+  const src = new Float32Array(out);
+  for (const step of [1, 2]) {
+    if (step === 2) src.set(out);
+    const maxSpread = step === 1 ? 55 : 75;
+    const minJump = step === 1 ? 30 : 42;
+    for (let y = 0; y < S; y++) {
+      const yn = (y >= step ? y - step : y + step) * S;
+      const ys = (y + step < S ? y + step : y - step) * S;
+      const y0 = y * S;
+      for (let x = 0; x < S; x++) {
+        const xm = x >= step ? x - step : x + step;
+        const xp = x + step < S ? x + step : x - step;
+        const i = y0 + x;
+        const h = src[i];
+        const w = src[y0 + xm];
+        const e = src[y0 + xp];
+        const n = src[yn + x];
+        const s = src[ys + x];
+        const lo = Math.min(w, e, n, s);
+        const hi = Math.max(w, e, n, s);
+        const spread = hi - lo;
+        if (spread < maxSpread) {
+          const thr = Math.max(minJump, spread * 1.65);
+          if (h > hi + thr || h < lo - thr) {
+            out[i] = 0.25 * (w + e + n + s);
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// Decode 256x256 Terrarium PNG directly from raw compressed bytes via DecompressionStream('deflate').
+// Completely bypasses 2D Canvas getImageData(), eliminating +256 m needle spikes caused by browser
+// anti-fingerprinting canvas farbling (Brave) or wide-gamut Display-P3 colour-space rounding.
+export async function decodeTerrariumPng(buf) {
+  if (typeof DecompressionStream === 'undefined') return null;
+  const bytes = new Uint8Array(buf);
+  if (bytes.length < 33 || bytes[0] !== 137 || bytes[1] !== 80 || bytes[2] !== 78 || bytes[3] !== 71) return null;
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let w = 0, h = 0, depth = 0, colorType = 0, interlace = 0, plte = null;
+  const idats = [];
+  let totalIdat = 0;
+  for (let p = 8; p + 8 <= bytes.length;) {
+    const len = dv.getUint32(p);
+    const start = p + 8;
+    if (start + len > bytes.length) break;
+    const c0 = bytes[p + 4], c1 = bytes[p + 5], c2 = bytes[p + 6], c3 = bytes[p + 7];
+    if (c0 === 73 && c1 === 72 && c2 === 68 && c3 === 82) { // IHDR
+      w = dv.getUint32(start);
+      h = dv.getUint32(start + 4);
+      depth = bytes[start + 8];
+      colorType = bytes[start + 9];
+      interlace = bytes[start + 12];
+    } else if (c0 === 80 && c1 === 76 && c2 === 84 && c3 === 69) { // PLTE
+      plte = bytes.subarray(start, start + len);
+    } else if (c0 === 73 && c1 === 68 && c2 === 65 && c3 === 84) { // IDAT
+      const part = bytes.subarray(start, start + len);
+      idats.push(part);
+      totalIdat += part.length;
+    } else if (c0 === 73 && c1 === 69 && c2 === 78 && c3 === 68) { // IEND
+      break;
+    }
+    p = start + len + 4;
+  }
+  if (w !== 256 || h !== 256 || depth !== 8 || interlace !== 0 || !totalIdat) return null;
+  if (colorType !== 2 && colorType !== 6 && colorType !== 3 && colorType !== 0) return null;
+  if (colorType === 3 && !plte) return null;
+
+  const zdata = idats.length === 1 ? idats[0] : (() => {
+    const merged = new Uint8Array(totalIdat);
+    let off = 0;
+    for (let i = 0; i < idats.length; i++) { merged.set(idats[i], off); off += idats[i].length; }
+    return merged;
+  })();
+
+  const ds = new DecompressionStream('deflate');
+  const writer = ds.writable.getWriter();
+  writer.write(zdata).catch(() => {});
+  writer.close().catch(() => {});
+  const raw = new Uint8Array(await new Response(ds.readable).arrayBuffer());
+
+  const bpp = colorType === 2 ? 3 : colorType === 6 ? 4 : 1;
+  const stride = w * bpp;
+  if (raw.length < h * (stride + 1)) return null;
+
+  const prev = new Uint8Array(stride);
+  const curr = new Uint8Array(stride);
+  const out = new Float32Array(w * h);
+  let rp = 0;
+
+  for (let y = 0; y < h; y++) {
+    const f = raw[rp++];
+    for (let x = 0; x < stride; x++) {
+      const v = raw[rp++];
+      const a = x >= bpp ? curr[x - bpp] : 0;
+      const b = prev[x];
+      const c = x >= bpp ? prev[x - bpp] : 0;
+      let u = v;
+      if (f === 1) u = (v + a) & 255;
+      else if (f === 2) u = (v + b) & 255;
+      else if (f === 3) u = (v + ((a + b) >> 1)) & 255;
+      else if (f === 4) {
+        const pr = a + b - c;
+        const pa = Math.abs(pr - a), pb = Math.abs(pr - b), pc = Math.abs(pr - c);
+        u = (v + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 255;
+      }
+      curr[x] = u;
+    }
+    const rowOff = y * w;
+    if (colorType === 3) {
+      for (let x = 0; x < w; x++) {
+        const pi = curr[x] * 3;
+        const elev = plte[pi] * 256 + plte[pi + 1] + plte[pi + 2] / 256 - 32768;
+        out[rowOff + x] = elev < -8 ? -8 : elev;
+      }
+    } else if (colorType === 0) {
+      for (let x = 0; x < w; x++) {
+        const g = curr[x];
+        const elev = g * 256 + g + g / 256 - 32768;
+        out[rowOff + x] = elev < -8 ? -8 : elev;
+      }
+    } else {
+      for (let x = 0; x < w; x++) {
+        const k = x * bpp;
+        const elev = curr[k] * 256 + curr[k + 1] + curr[k + 2] / 256 - 32768;
+        out[rowOff + x] = elev < -8 ? -8 : elev;
+      }
+    }
+    prev.set(curr);
+  }
+  return despikeDem(out, w);
+}
+
 const VERT = /* glsl */`
 varying vec2 vUv;
 varying vec3 vRel;
@@ -353,19 +491,28 @@ export class Terrain {
         try {
           const res = await cachedOpenFetch(DEM_URL(z, x, y), { mode: 'cors' });
           if (!res.ok) throw new Error('dem ' + res.status);
-          const bmp = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
-          const cv = new OffscreenCanvas(256, 256);
-          const cx = cv.getContext('2d', { willReadFrequently: true });
-          cx.drawImage(bmp, 0, 0);
-          bmp.close();
-          const px = cx.getImageData(0, 0, 256, 256).data;
-          const out = new Float32Array(65536);
-          for (let i = 0; i < 65536; i++) {
-            const h = px[i * 4] * 256 + px[i * 4 + 1] + px[i * 4 + 2] / 256 - 32768;
-            out[i] = h < -8 ? -8 : h;       // the data carries sea-floor depth; the sea is flat
+          const buf = await res.arrayBuffer();
+          let out = await decodeTerrariumPng(buf).catch(() => null);
+          if (!out) {
+            const bmp = await createImageBitmap(new Blob([buf], { type: 'image/png' }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+            const cv = new OffscreenCanvas(256, 256);
+            const cx = cv.getContext('2d', { willReadFrequently: true });
+            cx.drawImage(bmp, 0, 0);
+            bmp.close();
+            const px = cx.getImageData(0, 0, 256, 256).data;
+            out = new Float32Array(65536);
+            for (let i = 0; i < 65536; i++) {
+              const h = px[i * 4] * 256 + px[i * 4 + 1] + px[i * 4 + 2] / 256 - 32768;
+              out[i] = h < -8 ? -8 : h;
+            }
+            despikeDem(out, 256);
           }
           entry.data = out;
-        } catch (err) { entry.data = null; entry.failed = true; }
+        } catch (err) {
+          entry.data = null;
+          entry.failed = true;
+          this.dem.delete(key);
+        }
         return entry;
       })();
       this.dem.set(key, entry);
@@ -431,6 +578,9 @@ export class Terrain {
     const es = new Float64Array(VPR), ns = new Float64Array(VPR);
     for (let i = 0; i < VPR; i++) { es[i] = g.eOfMercX((node.x + i / N) / s); ns[i] = g.nOfMercY((node.y + i / N) / s); }
     const dem = node.dem && node.dem.data;
+    const pHeights = !dem && node.parent && node.parent.heights ? node.parent.heights : null;
+    const pOx = pHeights ? (node.x & 1) * (N * 0.5) : 0;
+    const pOy = pHeights ? (node.y & 1) * (N * 0.5) : 0;
     const sc = 1 / (2 ** node.demShift);
     const fx0 = (node.x - ((node.x >> node.demShift) << node.demShift)) * sc;
     const fy0 = (node.y - ((node.y >> node.demShift) << node.demShift)) * sc;
@@ -440,13 +590,19 @@ export class Terrain {
       v = v < 0 ? 0 : v > 255 ? 255 : v;
       const v0 = Math.floor(v), v1 = Math.min(255, v0 + 1), fv = v - v0;
       for (let i = 0; i < VPR; i++) {
-        let h = 0;
+        let h = this.fallbackH;
         if (dem) {
           let u = (fx0 + (i / N) * sc) * 256 - 0.5;
           u = u < 0 ? 0 : u > 255 ? 255 : u;
           const u0 = Math.floor(u), u1 = Math.min(255, u0 + 1), fu = u - u0;
           const a = dem[v0 * 256 + u0], b = dem[v0 * 256 + u1], c = dem[v1 * 256 + u0], d = dem[v1 * 256 + u1];
           h = (a + (b - a) * fu) * (1 - fv) + (c + (d - c) * fu) * fv;
+        } else if (pHeights) {
+          const pu = pOx + i * 0.5, pv = pOy + j * 0.5;
+          const pi0 = Math.min(N - 1, Math.floor(pu)), pj0 = Math.min(N - 1, Math.floor(pv));
+          const pfu = pu - pi0, pfv = pv - pj0, pk = pj0 * VPR + pi0;
+          const a = pHeights[pk], b = pHeights[pk + 1], c = pHeights[pk + VPR], d = pHeights[pk + VPR + 1];
+          h = (a + (b - a) * pfu) * (1 - pfv) + (c + (d - c) * pfu) * pfv;
         }
         if (this.runways.length) h = this.flatten(es[i], ns[j], h);
         H[j * VPR + i] = h;

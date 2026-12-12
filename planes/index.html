@@ -93,12 +93,14 @@
 <header class="topbar">
   <div class="title-wrap">
     <h1>3D Aircraft Hangar</h1>
-    <p>Drag to orbit · Scroll to zoom · Inspect all 16 PBR sailplanes &amp; small aircraft, control surfaces, flaps &amp; propellers</p>
+    <p>Drag to orbit · Scroll to zoom · Inspect all 21 PBR fighter jets, small aircraft &amp; sailplanes, afterburners, flaps &amp; control surfaces</p>
   </div>
   <a id="flyLink" class="back-btn" href="../">Fly This Aircraft →</a>
 </header>
 
 <aside class="sidebar">
+  <div class="sec-title">Fighter Jets (5 PBR GLBs)</div>
+  <div id="jetList" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px;"></div>
   <div class="sec-title">Small Powered Aircraft (9 PBR GLBs)</div>
   <div id="gaList" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px;"></div>
   <div class="sec-title">Sailplane Fleet (7 PBR GLBs)</div>
@@ -145,7 +147,7 @@
 <script type="module">
 import * as THREE from '../vendor/three.module.js';
 import { GLTFLoader } from '../vendor/tiles-3d.module.js';
-import { SAILPLANES, SMALL_AIRCRAFT, AIRCRAFT } from '../js/aircraft/index.js';
+import { SAILPLANES, SMALL_AIRCRAFT, FIGHTER_JETS, AIRCRAFT } from '../js/aircraft/index.js';
 const ALL_PLANES = AIRCRAFT;
 
 const canvas = document.getElementById('stage');
@@ -196,14 +198,15 @@ function loadPlane(id) {
   if (!def) return;
   curDef = def;
   const powered = !!def.engine;
+  const isJet = !!(powered && def.engine.jet);
   $('selName').textContent = def.name;
   $('spSpan').textContent = `${def.wing.span.toFixed(1)} m`;
-  $('spMidLbl').textContent = powered ? 'Power' : 'Best L/D';
+  $('spMidLbl').textContent = isJet ? 'Thrust' : (powered ? 'Power' : 'Best L/D');
   $('spLd').textContent = powered ? (def.power || '180 hp') : `${def.polar.ldMax}:1`;
-  $('spEndLbl').textContent = powered ? 'Vno / Cruise' : 'Ballast';
-  $('spBal').textContent = powered ? `${def.limits.vno} kt` : `${(def.mass && def.mass.ballastMax) || 0} kg`;
-  $('lblAf').textContent = powered ? 'Propeller RPM' : 'AF / Airbrakes';
-  $('sAf').value = powered ? '0.45' : '0';
+  $('spEndLbl').textContent = isJet ? 'Max Speed' : (powered ? 'Vno / Cruise' : 'Ballast');
+  $('spBal').textContent = isJet ? `Mach ${(def.engine.machMax || 2.0).toFixed(1)}` : (powered ? `${def.limits.vno} kt` : `${(def.mass && def.mass.ballastMax) || 0} kg`);
+  $('lblAf').textContent = isJet ? 'Throttle / Afterburner' : (powered ? 'Propeller RPM' : 'AF / Airbrakes');
+  $('sAf').value = isJet ? '0.92' : (powered ? '0.45' : '0');
   $('rowFlap').hidden = !def.wing.flap;
   $('flyLink').href = `../?plane=${def.id}`;
   $('flyLink').textContent = `Fly ${def.name} →`;
@@ -215,7 +218,7 @@ function loadPlane(id) {
   loader.load(`../assets/${id}.glb`, (gltf) => {
     const model = gltf.scene;
     const half = def.wing.span / 2;
-    const rig = { wingPos: null, wingBaseY: null, winglets: [], ailL: null, ailR: null, flaps: [], airbrakes: [], elev: null, rudder: null, prop: null };
+    const rig = { wingPos: null, wingBaseY: null, winglets: [], ailL: null, ailR: null, flaps: [], airbrakes: [], canards: [], speedbrake: null, elev: null, rudders: [], prop: null, abPlumes: [] };
     model.traverse((n) => {
       if (n.isMesh) { n.castShadow = true; n.receiveShadow = true; }
       const nm = n.name || '';
@@ -227,6 +230,8 @@ function loadPlane(id) {
       else if (nm === 'Aileron_L') rig.ailL = n;
       else if (nm === 'Aileron_R') rig.ailR = n;
       else if (nm === 'Flap_L' || nm === 'Flap_R') rig.flaps.push(n);
+      else if (nm === 'Canard_L' || nm === 'Canard_R') rig.canards.push(n);
+      else if (nm === 'Speedbrake') rig.speedbrake = n;
       else if (nm === 'Prop_Group') rig.prop = n;
       else if (nm === 'Airbrake_L' || nm === 'Airbrake_R') {
         n.userData.baseY = n.position.y;
@@ -234,12 +239,13 @@ function loadPlane(id) {
         n.userData.spanFrac = (mid / half) * (mid / half);
         rig.airbrakes.push(n);
       } else if (nm === 'Elevator') rig.elev = n;
-      else if (nm === 'Rudder') rig.rudder = n;
+      else if (nm === 'Rudder' || nm === 'Rudder_L' || nm === 'Rudder_R') rig.rudders.push(n);
       else if (nm === 'Canopy_Glass' && n.isMesh && n.material) {
+        const gold = id === 'f16' || id === 'f22' || id === 'rafale';
         n.material = new THREE.MeshPhysicalMaterial({
-          color: 0x162b3e,
+          color: gold ? 0x2d2410 : 0x162b3e,
           roughness: 0.04,
-          metalness: 0.18,
+          metalness: gold ? 0.28 : 0.18,
           clearcoat: 1.0,
           clearcoatRoughness: 0.02,
           reflectivity: 1.0,
@@ -251,6 +257,21 @@ function loadPlane(id) {
         n.castShadow = false;
       }
     });
+    if (isJet && Array.isArray(def.engine.nozzles)) {
+      const outerMat = new THREE.MeshBasicMaterial({ color: 0xff6a1a, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+      const coreMat = new THREE.MeshBasicMaterial({ color: 0xfff0c2, transparent: true, opacity: 0.90, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+      for (const [nx, ny, nz, nr = 0.44] of def.engine.nozzles) {
+        const pg = new THREE.Group();
+        pg.position.set(ny, -nz, -nx);
+        const c1 = new THREE.Mesh(new THREE.ConeGeometry(nr * 0.9, 3.8, 18, 1, true), outerMat);
+        c1.rotation.x = Math.PI / 2; c1.position.z = 1.9;
+        const c2 = new THREE.Mesh(new THREE.ConeGeometry(nr * 0.52, 2.2, 14, 1, true), coreMat);
+        c2.rotation.x = Math.PI / 2; c2.position.z = 1.1;
+        pg.add(c1, c2);
+        model.add(pg);
+        rig.abPlumes.push(pg);
+      }
+    }
     const restY = def.gear && def.gear.rest ? def.gear.rest : 0.68;
     floor.position.y = -restY;
     grid.position.y = -restY + 0.01;
@@ -272,7 +293,12 @@ function applyControls() {
   const rud = Number($('sRud').value);
   const g = Number($('sG').value);
   const powered = !!(curDef && curDef.engine);
-  $('vAf').textContent = powered ? `${Math.round(af * (curDef.engine.rpmMax || 2700))} rpm` : `${Math.round(af * 100)}%`;
+  const isJet = !!(powered && curDef.engine.jet);
+  if (isJet) {
+    $('vAf').textContent = af > 0.84 ? `AB ${Math.round(((af - 0.84) / 0.16) * 100)}%` : `MIL ${Math.round(62 + (af / 0.84) * 38)}%`;
+  } else {
+    $('vAf').textContent = powered ? `${Math.round(af * (curDef.engine.rpmMax || 2700))} rpm` : `${Math.round(af * 100)}%`;
+  }
   const fObj = curDef && curDef.wing.flap;
   const maxFlap = fObj ? (fObj.max ?? (fObj.detents ? fObj.detents[fObj.detents.length - 1] : 30)) : 30;
   $('vFlap').textContent = `${Math.round(flap * maxFlap)}°`;
@@ -294,10 +320,17 @@ function applyControls() {
   for (const wl of curRig.winglets) wl.position.y = wl.userData.baseY + flex;
   for (const ab of curRig.airbrakes) ab.position.y = ab.userData.baseY + flex * (ab.userData.spanFrac || 0) + af * 0.082;
   for (const fl of curRig.flaps) fl.rotation.x = flap * (maxFlap * Math.PI / 180);
+  for (const cn of curRig.canards) cn.rotation.x = -elev * 0.34;
+  if (curRig.speedbrake) curRig.speedbrake.rotation.x = isJet && af < 0.2 ? (0.2 - af) * 4.0 : 0;
+  for (const pg of curRig.abPlumes) {
+    const ab = isJet && af > 0.84 ? (af - 0.84) / 0.16 : 0;
+    pg.visible = ab > 0.02;
+    pg.scale.set(0.8 + 0.25 * ab, 0.8 + 0.25 * ab, 0.35 + 0.85 * ab);
+  }
   if (curRig.ailR) curRig.ailR.rotation.x = -ail * 0.42;
   if (curRig.ailL) curRig.ailL.rotation.x = ail * 0.42;
   if (curRig.elev) curRig.elev.rotation.x = elev * 0.38;
-  if (curRig.rudder) curRig.rudder.rotation.y = -rud * 0.48;
+  for (const rud of curRig.rudders) rud.rotation.y = -rud * 0.48;
 }
 
 for (const id of ['sAf', 'sFlap', 'sAil', 'sElev', 'sRud', 'sG']) $(id).addEventListener('input', applyControls);
@@ -319,6 +352,7 @@ const addCards = (container, group) => {
     container.appendChild(b);
   }
 };
+addCards($('jetList'), FIGHTER_JETS);
 addCards($('gaList'), SMALL_AIRCRAFT);
 addCards($('fleetList'), SAILPLANES);
 

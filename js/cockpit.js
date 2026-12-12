@@ -78,12 +78,13 @@ class Gauge {
   end() { this.tex.needsUpdate = true; }
 }
 
-// 1. Airspeed Indicator (Sailplane Winter ASI or General Aviation ASI with exact POH speed arcs)
+// 1. Airspeed Indicator (Sailplane Winter ASI, GA ASI, or Supersonic Fighter ASI + Mach Digital Drum)
 class GliderASI extends Gauge {
-  constructor(lim = { vs0: 40, vs1: 40, vno: 97, vne: 151 }, powered = false) {
+  constructor(lim = { vs0: 40, vs1: 40, vno: 97, vne: 151 }, powered = false, jet = false) {
     super();
     this.lim = lim;
     this.powered = powered;
+    this.jet = jet;
     this.units = null;
   }
   buildFace(units) {
@@ -91,12 +92,18 @@ class GliderASI extends Gauge {
     const metric = units !== 'imperial';
     const k = metric ? KT * 3.6 : 1;
     const vneScaled = (this.lim.vne || 151) * k;
-    const vmin = metric ? 40 : 20;
-    const vmax = metric
-      ? (vneScaled > 310 ? 420 : 300)
-      : (vneScaled > 165 ? 230 : 160);
-    const step = metric ? (vmax > 320 ? 20 : 10) : (vmax > 170 ? 10 : 5);
-    const lab = metric ? (vmax > 320 ? 60 : 40) : (vmax > 170 ? 30 : 20);
+    const vmin = this.jet ? (metric ? 100 : 60) : (metric ? 40 : 20);
+    const vmax = this.jet
+      ? (metric ? 1600 : 900)
+      : metric
+        ? (vneScaled > 310 ? 420 : 300)
+        : (vneScaled > 165 ? 230 : 160);
+    const step = this.jet
+      ? (metric ? 100 : 50)
+      : metric ? (vmax > 320 ? 20 : 10) : (vmax > 170 ? 10 : 5);
+    const lab = this.jet
+      ? (metric ? 300 : 150)
+      : metric ? (vmax > 320 ? 60 : 40) : (vmax > 170 ? 30 : 20);
     const ang = (v) => -160 + ((Math.max(vmin, Math.min(vmax, v)) - vmin) / (vmax - vmin)) * 320;
     this.ang = ang; this.spdScale = metric ? 3.6 : 1 / KT;
     const x = this.fx; faceBase(x);
@@ -106,33 +113,45 @@ class GliderASI extends Gauge {
     tick(x, ang(this.lim.vne * k), 92, 115, 4.5, '#e03a2e');
     const vRef = (this.lim.vs0 || 42) * 1.3 * k;
     rimBug(x, ang(vRef), 102, 7, '#f0c020');
-    for (let v = vmin; v <= vmax; v += step) tick(x, ang(v), v % lab === 0 ? 95 : 103, 113, v % lab === 0 ? 2.6 : 1.5);
-    for (let v = vmin; v <= vmax; v += lab) label(x, v, ang(v), 76, 17);
-    text(x, 'AIRSPEED', C, C - 32, 10, '#9aa0a8', 600);
-    text(x, metric ? 'km/h' : 'KNOTS', C, C + 36, 13, '#d0d4da', 600);
+    for (let v = vmin; v <= vmax; v += step) tick(x, ang(v), (v - vmin) % lab === 0 ? 95 : 103, 113, (v - vmin) % lab === 0 ? 2.6 : 1.5);
+    for (let v = vmin; v <= vmax; v += lab) label(x, v, ang(v), 75, this.jet ? 14 : 17);
+    text(x, 'AIRSPEED', C, C - (this.jet ? 44 : 32), 10, '#9aa0a8', 600);
+    text(x, metric ? 'km/h' : 'KNOTS', C, C + 38, 12, '#d0d4da', 600);
+    if (this.jet) {
+      x.fillStyle = '#070809'; x.fillRect(C - 34, C - 34, 68, 20);
+      x.strokeStyle = '#34383e'; x.lineWidth = 1; x.strokeRect(C - 34, C - 34, 68, 20);
+    }
     this.last = null;
   }
-  draw(iasMs, stfMs, units = 'metric') {
+  draw(iasMs, stfMs, units = 'metric', mach = 0) {
     if (this.units !== units) this.buildFace(units);
     const v = iasMs * this.spdScale, stf = (stfMs || 0) * this.spdScale;
-    const key = Math.round(v * 3) + (this.powered ? 0 : Math.round(stf) * 2000);
+    const mKey = this.jet ? Math.round((mach || 0) * 100) * 50000 : 0;
+    const key = Math.round(v * (this.jet ? 1 : 3)) + (this.powered ? 0 : Math.round(stf) * 2000) + mKey;
     if (key === this.last) return; this.last = key;
     const x = this.begin();
-    if (!this.powered && stfMs > 5) rimBug(x, this.ang(stf), 113, 8, '#ff5b1f'); // MacCready Speed-to-Fly command bug
+    if (this.jet) {
+      const mVal = Math.max(0, mach || 0);
+      text(x, `M ${mVal.toFixed(2)}`, C, C - 24, 12.5, mVal >= 1.0 ? '#ff7b29' : '#4be374', 700);
+    } else if (!this.powered && stfMs > 5) {
+      rimBug(x, this.ang(stf), 113, 8, '#ff5b1f'); // MacCready Speed-to-Fly command bug
+    }
     needle(x, this.ang(v), 97, 18, 4.2);
     hub(x); this.end();
   }
 }
 
-// 2. Dual Total-Energy Variometer (Sailplanes) or Vertical Speed Indicator (Small Powered Aircraft)
+// 2. Dual Total-Energy Variometer (Sailplanes) or Vertical Speed Indicator (Powered GA & Fighter Jets)
 class GliderVario extends Gauge {
-  constructor(powered = false) { super(); this.powered = powered; this.units = null; }
+  constructor(powered = false, jet = false) { super(); this.powered = powered; this.jet = jet; this.units = null; }
   buildFace(units) {
     this.units = units;
     const metric = units !== 'imperial';
     if (this.powered) {
-      // General Aviation VSI: +-10 m/s (Metric) or +-20 x 100 ft/min (Imperial)
-      const vmax = metric ? 10 : 20, step = metric ? 1 : 2, lab = metric ? 2 : 5;
+      // Powered VSI: GA +-10 m/s (+-20 x100 fpm) or Fighter Jet +-100 m/s (+-200 x100 fpm)
+      const vmax = this.jet ? (metric ? 100 : 200) : (metric ? 10 : 20);
+      const step = this.jet ? (metric ? 10 : 20) : (metric ? 1 : 2);
+      const lab = this.jet ? (metric ? 20 : 50) : (metric ? 2 : 5);
       const ang = (v) => -90 + (Math.max(-vmax, Math.min(vmax, v)) / vmax) * 155;
       this.ang = ang;
       this.vsScale = metric ? 1 : (60 / FT) / 100; // m/s or hundreds of ft/min
@@ -141,7 +160,7 @@ class GliderVario extends Gauge {
       for (let v = -vmax; v <= vmax + 1e-6; v += step) {
         const big = Math.abs(v / lab - Math.round(v / lab)) < 1e-4;
         tick(x, ang(v), big ? 95 : 103, 113, big ? 2.6 : 1.4);
-        if (big) label(x, Math.abs(Math.round(v)), ang(v), 76, 17);
+        if (big) label(x, Math.abs(Math.round(v)), ang(v), 75, this.jet ? 14 : 17);
       }
       text(x, 'VERTICAL SPD', C + 8, C - 42, 9.5, '#9aa0a8');
       text(x, metric ? 'm/s' : '100 FT/MIN', C + 52, C - 18, 10, '#cfd3d8');
@@ -319,11 +338,28 @@ class GliderGMeter extends Gauge {
   }
 }
 
-// 6b. Piston Engine RPM Tachometer + Fuel Bar (Small Powered Aircraft)
+// 6b. Piston Engine RPM Tachometer OR Fighter Turbofan N1% + Afterburner Gauge + Fuel Bar
 class EngineTach extends Gauge {
-  constructor(rpmMax = 2700) {
+  constructor(rpmMax = 2700, jet = false) {
     super();
     this.rpmMax = rpmMax;
+    this.jet = jet;
+    if (jet) {
+      const vmax = 110;
+      this.ang = (n1) => -135 + (Math.max(0, Math.min(vmax, n1)) / vmax) * 270;
+      const x = this.fx; faceBase(x);
+      arc(x, this.ang(60), this.ang(100), 108, 7, '#2fa24a');
+      arc(x, this.ang(100), this.ang(108), 108, 8, '#ff6a1a');
+      for (let r = 0; r <= 110; r += 5) {
+        const big = r % 20 === 0;
+        tick(x, this.ang(r), big ? 94 : 103, 113, big ? 2.6 : 1.4);
+        if (big) label(x, r, this.ang(r), 74, 16);
+      }
+      text(x, 'TURBINE N1 %', C, C - 32, 9.5, '#9aa0a8', 600);
+      x.fillStyle = '#070809'; x.fillRect(C - 38, C + 26, 76, 24);
+      x.strokeStyle = '#34383e'; x.lineWidth = 1; x.strokeRect(C - 38, C + 26, 76, 24);
+      return;
+    }
     const vmax = 30; // hundreds of RPM (0..3000)
     this.ang = (r100) => -135 + (Math.max(0, Math.min(vmax, r100)) / vmax) * 270;
     const x = this.fx; faceBase(x);
@@ -339,12 +375,22 @@ class EngineTach extends Gauge {
     x.strokeStyle = '#34383e'; x.lineWidth = 1; x.strokeRect(C - 38, C + 26, 76, 24);
   }
   resetPeaks() { this.last = null; }
-  draw(rpm, fuelFrac = 1) {
+  draw(rpm, fuelFrac = 1, ab = 0) {
     const r = Math.max(0, rpm || 0);
     const f = clamp(fuelFrac ?? 1, 0, 1);
-    const key = Math.round(r / 10) + Math.round(f * 50) * 1000;
+    const abOn = this.jet && ab > 0.04;
+    const key = Math.round(r * (this.jet ? 2 : 0.1)) + Math.round(f * 50) * 1000 + (abOn ? 90000 : 0);
     if (key === this.last) return; this.last = key;
     const x = this.begin();
+    if (this.jet) {
+      text(x, abOn ? `AB ${Math.round(r)}%` : `${r.toFixed(0)}%`, C, C + 39, 13.5, abOn ? '#ff7b29' : '#ffffff', 700);
+      x.fillStyle = '#1b2028'; x.fillRect(C - 34, C + 56, 68, 6);
+      x.fillStyle = f < 0.18 ? '#f05448' : '#3ee075';
+      x.fillRect(C - 34, C + 56, Math.round(68 * f), 6);
+      needle(x, this.ang(r), 96, 16, 4.4, abOn ? '#ff8838' : '#ffffff');
+      hub(x); this.end();
+      return;
+    }
     text(x, `${Math.round(r / 10) * 10}`, C, C + 39, 15, r > this.rpmMax + 40 ? '#f06b5e' : '#ffffff', 700);
     // Fuel quantity bar below digital RPM drum
     x.fillStyle = '#1b2028'; x.fillRect(C - 34, C + 56, 68, 6);
@@ -394,10 +440,11 @@ class XCComputer {
     const mx = W / 2, my = 124, mr = 64;
     x.save();
     x.beginPath(); x.rect(4, 44, W - 8, 148); x.clip();
-    // Range rings (3 km & 6 km)
-    const scale = mr / 6000; // 6 km radius = 64 px
+    // Range rings (3 km & 6 km for gliders/GA, 12 km & 24 km for supersonic fighter jets)
+    const maxRangeM = d.jet ? 24000 : 6000;
+    const scale = mr / maxRangeM;
     x.strokeStyle = 'rgba(244,244,238,0.10)'; x.lineWidth = 1;
-    for (const rk of [3000, 6000]) { x.beginPath(); x.arc(mx, my, rk * scale, 0, 7); x.stroke(); }
+    for (const rk of [maxRangeM * 0.5, maxRangeM]) { x.beginPath(); x.arc(mx, my, rk * scale, 0, 7); x.stroke(); }
 
     const cs = Math.cos(d.heading || 0), sn = Math.sin(d.heading || 0);
     const toMap = (de, dn) => [mx + (de * cs - dn * sn) * scale, my - (de * sn + dn * cs) * scale];
@@ -511,21 +558,28 @@ class XCComputer {
     x.fillText(`${wSpd} ${metric ? 'km/h' : 'kt'}`, 10, 88);
     x.restore();
 
-    // Bottom data boxes: Sailplane (L/D · MC · GS · CFG) vs Powered GA (RPM · THR · GS · FUEL)
+    // Bottom data boxes: Fighter Jet vs Powered GA vs Sailplane
     x.fillStyle = '#11161d'; x.fillRect(2, 194, W - 4, 44);
-    const cells = d.powered
+    const cells = d.jet
       ? [
-          ['RPM', `${Math.round((d.rpm || 0) / 10) * 10}`],
-          ['THR', `${Math.round((d.throttle || 0) * 100)}%`],
-          ['GS', `${Math.round(metric ? (d.gsMs || 0) * 3.6 : d.gs || 0)}`],
-          ['FUEL', metric ? `${Math.round((d.fuelKg || 0) / 0.72)}L` : `${((d.fuelKg || 0) / 0.72 / 3.785).toFixed(0)}g`],
+          ['N1', d.afterburner > 0.04 ? 'AB!' : `${Math.round(d.rpm || 0)}%`],
+          ['MACH', `${(d.mach || 0).toFixed(2)}`],
+          ['G', `${(d.gLoad ?? 1).toFixed(1)}G`],
+          ['FUEL', `${((d.fuelKg || 0) / 1000).toFixed(1)}t`],
         ]
-      : [
-          ['L/D', `${Math.round(d.ld || 0)}`],
-          ['MC', `${(d.mc || 0).toFixed(1)}`],
-          ['GS', `${Math.round(metric ? (d.gsMs || 0) * 3.6 : d.gs || 0)}`],
-          ['CFG', d.cfgLabel || 'CLEAN'],
-        ];
+      : d.powered
+        ? [
+            ['RPM', `${Math.round((d.rpm || 0) / 10) * 10}`],
+            ['THR', `${Math.round((d.throttle || 0) * 100)}%`],
+            ['GS', `${Math.round(metric ? (d.gsMs || 0) * 3.6 : d.gs || 0)}`],
+            ['FUEL', metric ? `${Math.round((d.fuelKg || 0) / 0.72)}L` : `${((d.fuelKg || 0) / 0.72 / 3.785).toFixed(0)}g`],
+          ]
+        : [
+            ['L/D', `${Math.round(d.ld || 0)}`],
+            ['MC', `${(d.mc || 0).toFixed(1)}`],
+            ['GS', `${Math.round(metric ? (d.gsMs || 0) * 3.6 : d.gs || 0)}`],
+            ['CFG', d.cfgLabel || 'CLEAN'],
+          ];
     cells.forEach(([k, val], i) => {
       const cx = 40 + i * 80;
       x.fillStyle = '#7e8794'; x.font = `600 10px ${FONT}`; x.textAlign = 'center';
@@ -541,7 +595,9 @@ class XCComputer {
 export function buildCockpit(def = null) {
   const lim = def ? def.limits : undefined;
   const powered = !!(def && def.engine);
+  const isJet = !!(powered && def.engine.jet);
   const useYoke = powered && def.cockpit && def.cockpit.controls === 'yoke';
+  const useSidestick = def && def.cockpit && def.cockpit.controls === 'sidestick';
   const group = new THREE.Group();
   const interior = new THREE.Group();    // hidden in Canopy-Only Home-Cockpit mode!
   const canopyOverlay = new THREE.Group(); // stays visible in BOTH 3D Cockpit & Canopy-Only modes (Yaw String!)
@@ -607,13 +663,13 @@ export function buildCockpit(def = null) {
 
   // Top row (80 mm primary instruments): ASI · Vario/VSI · Altimeter
   const g = {
-    asi:     mount(new GliderASI(lim, powered), -0.108, 0.382, 0.044),
-    vario:   mount(new GliderVario(powered),     0.000, 0.392, 0.045),
-    alt:     mount(new GliderAlt(),              0.108, 0.382, 0.044),
-    // Flanking 57 mm instruments: Compass (left), Slip/Turn (bottom), Engine Tach or G-Meter (right)
-    compass: mount(new GliderCompass(),         -0.118, 0.278, 0.033),
-    slip:    mount(new GliderSlipTurn(),         0.000, 0.192, 0.032),
-    g:       mount(powered ? new EngineTach(def.engine.rpmMax || 2700) : new GliderGMeter(), 0.118, 0.278, 0.033),
+    asi:     mount(new GliderASI(lim, powered, isJet), -0.108, 0.382, 0.044),
+    vario:   mount(new GliderVario(powered, isJet),     0.000, 0.392, 0.045),
+    alt:     mount(new GliderAlt(),                     0.108, 0.382, 0.044),
+    // Flanking 57 mm instruments: Compass (left), Slip/Turn (bottom), Engine Tach / N1% or G-Meter (right)
+    compass: mount(new GliderCompass(),                -0.118, 0.278, 0.033),
+    slip:    mount(new GliderSlipTurn(),                0.000, 0.192, 0.032),
+    g:       mount(powered ? new EngineTach(def.engine.rpmMax || 2700, isJet) : new GliderGMeter(), 0.118, 0.278, 0.033),
   };
 
   // Center XC Moving Map & Glide Computer Display
@@ -628,7 +684,12 @@ export function buildCockpit(def = null) {
   // ---- Physical Cockpit Controls (matching Selim's Build Guide Stage 1 & 2!)
   // 1. Center Control Stick + Green Spring-Trim Paddle (GP10)
   const stickPivot = new THREE.Group();
-  stickPivot.position.set(0, -0.35, -0.10);
+  if (isJet && useSidestick) {
+    stickPivot.position.set(0.275, 0.02, -0.16);
+    stickPivot.scale.setScalar(0.55);
+  } else {
+    stickPivot.position.set(0, -0.35, -0.10);
+  }
   const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.014, 0.42, 12), steel);
   rod.position.y = 0.21;
   const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.016, 0.115, 14), bezelMat);
@@ -680,7 +741,7 @@ export function buildCockpit(def = null) {
   const mixKnob = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.024, 16), mixMat);
   mixKnob.rotation.x = Math.PI / 2;
   mixKnob.position.set(0.095, 0.172, PZ + 0.026);
-  mixKnob.visible = powered;
+  mixKnob.visible = powered && !isJet;
   interior.add(mixKnob);
 
   // 3. Left-Wall Green Trim Lever
@@ -756,14 +817,14 @@ export function buildCockpit(def = null) {
       phase ^= 1;
       g.vario.draw(powered ? ind.vsInd : (d.te ?? ind.vsInd), d.varioAvg || 0, d.netto || 0, units);
       if (phase) {
-        g.asi.draw(ind.ias, d.stf || 0, units);
+        g.asi.draw(ind.ias, d.stf || 0, units, o.mach || 0);
         g.alt.draw(ind.altInd, fm.kollsman, units);
         g.compass.draw(ind.compass ?? o.heading);
       } else {
         g.slip.draw(ind.slip, ind.turnRate);
         if (powered) {
           const fuelMax = (fm.def.mass && fm.def.mass.fuelMax) || 100;
-          g.g.draw(o.rpm, fm.fuel / fuelMax);
+          g.g.draw(o.rpm, fm.fuel / fuelMax, o.afterburner || 0);
         } else {
           g.g.draw(o.gLoad);
         }

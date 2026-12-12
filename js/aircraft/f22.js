@@ -12,7 +12,7 @@ export default {
   machCrit: 0.92,
   waveDrag: 1.05,
   speedbrake: { cda: 1.55 },
-  fbw: { maxG: 9.2, minG: -3.2, qRef: 22000, pitchDamper: 0.38, rollDamper: 0.15, yawDamper: 0.62, yawBeta: 0.90 },
+  fbw: { maxG: 9.2, minG: -3.2, qRef: 28000, pitchDamper: 0.0, rollDamper: 0.11, yawDamper: 0.60, yawBeta: 0.90 },
   wing: {
     span: 13.56, area: 78.04, x: -0.18, z: -0.22, strips: 40,
     chord: [[0, 8.40], [2.40, 6.60], [6.78, 1.28]],
@@ -24,7 +24,7 @@ export default {
   },
   htail: { xLE: -6.55, sweep: 1.25, z: -0.10, halfSpan: 4.42, chord: [3.10, 0.65], area: 12.60, incidence: 0, e: 0.84, slope: 0.84, clmax: 1.40, tau: 1.0 },
   fin: { xLE: -5.10, sweep: 1.15, h0: 0.22, h1: 3.10, chord: [3.35, 0.95], area: 16.50, twin: 1.68, cant: 28, a: 2.35, clmax: 1.32, tau: 0.55 },
-  controls: { elevUp: 26, elevDown: 26, trim: 10, rudder: 30 },
+  controls: { elevUp: 26, elevDown: 22, trim: 10, rudder: 30 },
   cockpit: { controls: 'sidestick', jet: true, singleSeat: true },
   body: {
     stations: [[7.4, 2.2, 0.72, 1.15], [5.0, 2.2, 1.35, 1.85], [2.4, 2.2, 1.55, 2.55], [0.0, 2.2, 1.48, 2.65], [-2.4, 2.2, 1.40, 2.50], [-4.8, 2.2, 1.28, 2.25], [-6.8, 1.8, 1.10, 1.95], [-8.2, 1.2, 0.88, 1.75]],
@@ -41,8 +41,8 @@ export default {
       { name: 'nose', r: [3.85, 0, 1.82], k: 380000, c: 46000, wheel: true, steer: 1, retract: true },
       { name: 'left', r: [-1.15, -1.64, 1.75], k: 740000, c: 84000, wheel: true, brake: 'L', retract: true },
       { name: 'right', r: [-1.15, 1.64, 1.75], k: 740000, c: 84000, wheel: true, brake: 'R', retract: true },
-      { name: 'belly', r: [0.5, 0, 0.86], k: 650000, c: 65000 },
-      { name: 'tail', r: [-8.0, 0, 0.65], k: 550000, c: 55000 },
+      { name: 'belly', r: [0.5, 0, 0.78], k: 650000, c: 65000 },
+      { name: 'tail', r: [-7.8, 0, 0.10], k: 550000, c: 55000 },
       { name: 'tipL', r: [-0.8, -6.78, 0.16], k: 380000, c: 38000 },
       { name: 'tipR', r: [-0.8, 6.78, 0.16], k: 380000, c: 38000 },
       { name: 'fin', r: [-6.4, 0, -2.95], k: 380000, c: 38000 },
@@ -69,8 +69,10 @@ export default {
   limits: { vne: 800, vno: 700, vfe: 250, vs0: 108, vs1: 120 },
   handbook: {
     source: 'USAF F-22A Raptor Performance Fact Sheet & Flight Test Overview',
-    handlingKias: 340,
-    takeoff: { flaps: 1.0, rotateKias: 132, vr: 132 },
-    landing: { kias: 130, flaps: 1.0 },
+    handlingKias: 260,
+    loading: [0.55, 0.12],
+    stallAlpha: [28, 6],
+    takeoff: { flaps: 1.0, rotateKias: 132, vr: 132, pitch: 9.5 },
+    landing: { kias: 132, flaps: 1.0, throttle: 0.45, approachPitch: 5.0, flarePitch: 11.0 },
   },
 };

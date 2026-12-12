@@ -826,7 +826,7 @@ export class MultiplayerClient {
       if (p.plate) {
         p.plate.sprite.visible = vis && distCam > 4 && distCam < 18000;
         if (p.plate.sprite.visible) {
-          const shortName = p.def.name.replace(/^Schleicher |^Schempp-Hirth |^Jonker |^Piper |^Cessna |^Diamond |^Cirrus |^Robin /, '');
+          const shortName = p.def.name.replace(/^Schleicher |^Schempp-Hirth |^Jonker |^Piper |^Cessna |^Diamond |^Cirrus |^Robin |^Dassault /, '');
           const altStr = metric ? `${Math.round(p.alt)} m` : `${Math.round(p.alt / FT)} ft`;
           const spdStr = p.def.engine
             ? (metric ? `${Math.round(p.ias * 3.6)} km/h` : `${Math.round(p.ias / KT)} kt`)

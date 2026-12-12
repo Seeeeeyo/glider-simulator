@@ -31,6 +31,7 @@ self.addEventListener('fetch', (event) => {
     url.pathname.endsWith('/status') ||
     url.pathname.endsWith('/telemetry.stream') ||
     url.pathname.endsWith('/local-secrets.json') ||
+    url.pathname.startsWith('/tiles/') ||
     url.hostname.includes('open-meteo.com') ||
     url.hostname.includes('opensky-network.org') ||
     url.hostname === 'tile.googleapis.com'

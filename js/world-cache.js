@@ -13,6 +13,34 @@ const G3D_SESSION_KEY = 'glider.g3dSession.v1';
 const G3D_CACHE_NAME = 'cayley-g3d-ephemeral-v1';
 const OPEN_CACHE_NAME = 'cayley-openworld-v1';
 const G3D_TTL_MS = 160 * 60 * 1000; // 2h 40m (safely inside Google's 3-hour session token lifetime)
+export const GOOGLE_PROXY_TOKEN = '__proxy__';
+const CLOUD_TILES_PROXY = 'https://glider-simulator.red-smoke-c05c.workers.dev/tiles';
+
+export function getGoogleTilesProxyBase() {
+  if (typeof location !== 'undefined' && location.hostname.endsWith('.workers.dev')) {
+    return `${location.origin}/tiles`;
+  }
+  return CLOUD_TILES_PROXY;
+}
+
+function extractSessionToken(json) {
+  if (!json || typeof json !== 'object') return null;
+  if (typeof json.session === 'string' && json.session) return json.session;
+  const stack = json.root ? [json.root] : [];
+  while (stack.length) {
+    const node = stack.pop();
+    if (!node || typeof node !== 'object') continue;
+    const uri = node.content && node.content.uri;
+    if (typeof uri === 'string') {
+      const m = uri.match(/[?&]session=([^&]+)/);
+      if (m && m[1]) return decodeURIComponent(m[1]);
+    }
+    if (Array.isArray(node.children)) {
+      for (let i = 0; i < node.children.length; i++) stack.push(node.children[i]);
+    }
+  }
+  return null;
+}
 
 const hasCacheApi = typeof caches !== 'undefined' && typeof Response !== 'undefined';
 
@@ -153,7 +181,31 @@ export async function cachedGoogleTileFetch(auth, rawUrl, options) {
   }
 
   worldCacheStats.g3dMisses++;
-  const res = await auth.fetch(rawUrl, options);
+  let res;
+  if (auth.apiToken === GOOGLE_PROXY_TOKEN) {
+    const proxyUrl = new URL(`${getGoogleTilesProxyBase()}${urlObj.pathname}`);
+    for (const [k, v] of urlObj.searchParams.entries()) {
+      if (k.toLowerCase() === 'key') continue;
+      proxyUrl.searchParams.set(k, v);
+    }
+    if (auth.sessionToken && !proxyUrl.searchParams.has('session')) {
+      proxyUrl.searchParams.set('session', auth.sessionToken);
+    }
+    const fetchRes = await fetch(proxyUrl.toString(), options);
+    if (fetchRes.ok && isRoot && !auth.sessionToken) {
+      const rootJson = await fetchRes.json();
+      const sess = extractSessionToken(rootJson);
+      if (sess) {
+        auth.sessionToken = sess;
+        auth._cachedRootJson = rootJson;
+        saveGoogleSession(auth.apiToken, sess, rootJson);
+      }
+      return rootJson;
+    }
+    res = fetchRes;
+  } else {
+    res = await auth.fetch(rawUrl, options);
+  }
 
   // Note: when sessionToken was null on root.json, auth.fetch returns a parsed JSON object instead of a Response!
   if (res && typeof res === 'object' && !(res instanceof Response)) {

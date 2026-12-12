@@ -29,7 +29,9 @@ import {
   clearGoogleSessionCache,
   cachedGoogleTileFetch,
   worldCacheStats,
+  GOOGLE_PROXY_TOKEN,
 } from './world-cache.js';
+export { GOOGLE_PROXY_TOKEN };
 
 const DEG2RAD = Math.PI / 180;
 const WGS84_A = 6378137.0;
@@ -359,8 +361,8 @@ export class GooglePhotorealisticTiles {
   }
 
   // Enable or pause Google 3D Tiles WITHOUT destroying the 3-hour session token!
-  setEnabled(on, apiKey = getSavedGoogleKey()) {
-    const key = (apiKey || '').trim();
+  setEnabled(on, apiKey = getSavedGoogleKey() || GOOGLE_PROXY_TOKEN) {
+    const key = (apiKey || GOOGLE_PROXY_TOKEN).trim();
     if (!on) {
       this.enabled = false;
       this.group.visible = false;

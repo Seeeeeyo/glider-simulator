@@ -21,7 +21,7 @@ import { ThermalField, ThermalVisuals, LaunchSystem, GlideComputer, THERMAL_PRES
 import { SkyLife, IgcLogger } from './skylife.js';
 import { XcTask } from './xc-task.js';
 import { HardwareBridge } from './hardware.js';
-import { GooglePhotorealisticTiles, getSavedGoogleKey, saveGoogleKey, isGoogleKeyCleared } from './google-tiles.js';
+import { GooglePhotorealisticTiles, GOOGLE_PROXY_TOKEN, getSavedGoogleKey, saveGoogleKey, isGoogleKeyCleared } from './google-tiles.js';
 import { MultiplayerClient } from './multiplayer.js';
 import { WorldEnhancer3D } from './airport-3d.js';
 import { registerWorldServiceWorker, worldCacheStats, countCachedTiles, clearAllWorldCaches } from './world-cache.js';
@@ -514,20 +514,14 @@ function syncImageryButtons(activeId) {
 
 function activateWorldLayer(val) {
   if (val === 'google3d') {
-    const key = getSavedGoogleKey() || $('googleKeyInput').value.trim();
-    if (!key) {
-      $('hwDrawer').hidden = false;
-      setTimeout(() => $('googleKeyInput').focus(), 30);
-      syncImageryButtons(live.source.id);
-      toast('Google Maps API Key Needed', 'Paste your free Google Maps key on the right to enable Google Earth 3D', 3.4);
-      return;
-    }
-    saveGoogleKey(key);
+    const userKey = getSavedGoogleKey() || $('googleKeyInput').value.trim();
+    const key = userKey || GOOGLE_PROXY_TOKEN;
+    if (userKey) saveGoogleKey(userKey);
     if (googleTiles.setEnabled(true, key)) {
       try { localStorage.setItem('glider.worldMode', 'google3d'); } catch (e) {}
       syncImageryButtons('google3d');
       showCredit();
-      toast('Google Earth 3D Photogrammetry', 'Streaming 3D globe · Single 3-hour session locked', 2.8);
+      toast('Google Earth 3D Photogrammetry', userKey ? 'Streaming 3D globe · Single 3-hour session locked' : 'Streaming 3D globe via built-in cloud proxy', 2.8);
     }
     return;
   }
@@ -562,33 +556,16 @@ googleTiles.onFallback = (errMsg) => {
 applyGraphicsQuality(S.quality, false);
 $('qualitySel').addEventListener('change', () => applyGraphicsQuality($('qualitySel').value, true));
 
-// Initialize saved Google Earth 3D key & preferred layer (or optional untracked local-secrets.json)
+// Initialize Google Earth 3D (saved personal key, or built-in Cloudflare Edge proxy out of the box!)
 $('googleKeyInput').value = getSavedGoogleKey();
 const savedWorldMode = (() => { try { return localStorage.getItem('glider.worldMode'); } catch (e) { return null; } })();
-if ((!savedWorldMode || savedWorldMode === 'google3d') && getSavedGoogleKey()) {
-  googleTiles.setEnabled(true, getSavedGoogleKey());
+if (!savedWorldMode || savedWorldMode === 'google3d') {
+  googleTiles.setEnabled(true, getSavedGoogleKey() || GOOGLE_PROXY_TOKEN);
   syncImageryButtons('google3d');
   showCredit();
 } else {
-  if (savedWorldMode && savedWorldMode !== 'google3d') setImagerySource(savedWorldMode);
+  setImagerySource(savedWorldMode);
   syncImageryButtons(live.source.id);
-  if (!getSavedGoogleKey() && !isGoogleKeyCleared()) {
-    fetch('./local-secrets.json', { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((sec) => {
-        const k = sec && typeof sec.googleMapsKey === 'string' ? sec.googleMapsKey.trim() : '';
-        if (k && !getSavedGoogleKey() && !isGoogleKeyCleared()) {
-          saveGoogleKey(k);
-          $('googleKeyInput').value = k;
-          if (!savedWorldMode || savedWorldMode === 'google3d') {
-            googleTiles.setEnabled(true, k);
-            syncImageryButtons('google3d');
-            showCredit();
-          }
-        }
-      })
-      .catch(() => {});
-  }
 }
 
 $('googleSaveBtn').onclick = () => {
@@ -1823,6 +1800,11 @@ function handleKeys() {
     if (S.mode !== 'fly') continue;
     if (ev === 'towRelease') releaseTow();
     if (ev === 'gear') toggleGearOrView();
+    if (ev === 'gearDown' && S.def.gear && S.def.gear.retractable && fm.ctl.gear < 0.5) {
+      fm.ctl.gear = 1;
+      sound.clunk(0.6);
+      toast('Landing Gear Down', '', 1.6);
+    }
     if (ev === 'aux') toggleBallastOrAux();
   }
 

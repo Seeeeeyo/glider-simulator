@@ -8,6 +8,82 @@ const CORS_HEADERS = {
   'Access-Control-Allow-Headers': 'Content-Type',
 };
 
+function isAllowedTileOrigin(request) {
+  const origin = request.headers.get('Origin') || '';
+  const referer = request.headers.get('Referer') || '';
+  const check = origin || referer;
+  if (!check) {
+    // Allow direct same-host checks only when Sec-Fetch-Site is same-origin
+    return request.headers.get('Sec-Fetch-Site') === 'same-origin';
+  }
+  try {
+    const u = new URL(check);
+    const h = u.hostname.toLowerCase();
+    return (
+      h === 'seeeeeyo.github.io' ||
+      h.endsWith('.workers.dev') ||
+      h === 'localhost' ||
+      h === '127.0.0.1'
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function handleGoogleTilesProxy(request, env, url) {
+  const origin = request.headers.get('Origin') || '*';
+  const cors = {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Methods': 'GET, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    Vary: 'Origin',
+  };
+
+  if (url.pathname === '/tiles/status') {
+    return Response.json({ ok: true, enabled: Boolean(env.GOOGLE_MAPS_API_KEY) }, { headers: cors });
+  }
+
+  if (request.method !== 'GET') {
+    return new Response('Method Not Allowed', { status: 405, headers: cors });
+  }
+
+  if (!isAllowedTileOrigin(request)) {
+    return Response.json({ ok: false, error: 'Origin not permitted' }, { status: 403, headers: cors });
+  }
+
+  const apiKey = (env.GOOGLE_MAPS_API_KEY || '').trim();
+  if (!apiKey) {
+    return Response.json({ ok: false, error: 'Google 3D Tiles proxy not configured' }, { status: 503, headers: cors });
+  }
+
+  const upstreamPath = url.pathname.slice('/tiles'.length);
+  if (!upstreamPath.startsWith('/v1/3dtiles/')) {
+    return Response.json({ ok: false, error: 'Only Photorealistic 3D Tiles paths are permitted' }, { status: 403, headers: cors });
+  }
+
+  const upstream = new URL(`https://tile.googleapis.com${upstreamPath}`);
+  for (const [k, v] of url.searchParams.entries()) {
+    if (k.toLowerCase() === 'key') continue;
+    upstream.searchParams.set(k, v);
+  }
+  upstream.searchParams.set('key', apiKey);
+
+  const isRoot = upstreamPath.endsWith('/root.json');
+  const upstreamRes = await fetch(upstream.toString(), {
+    method: 'GET',
+    cf: isRoot ? { cacheEverything: false } : { cacheEverything: true, cacheTtl: 3600 },
+  });
+
+  const headers = new Headers(cors);
+  const ct = upstreamRes.headers.get('Content-Type');
+  if (ct) headers.set('Content-Type', ct);
+  headers.set('Cache-Control', isRoot ? 'no-store' : 'public, max-age=3600');
+  return new Response(upstreamRes.body, {
+    status: upstreamRes.status,
+    headers,
+  });
+}
+
 function cleanRoom(raw) {
   const s = String(raw || 'GLOBAL').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24);
   return s || 'GLOBAL';
@@ -338,8 +414,12 @@ export default {
       return Response.json({ ok: true, room, ...summary }, { headers: CORS_HEADERS });
     }
 
+    if (url.pathname.startsWith('/tiles/')) {
+      return handleGoogleTilesProxy(request, env, url);
+    }
+
     if (url.pathname === '/health') {
-      return Response.json({ ok: true, service: 'cayley-glider-multiplayer', ts: Date.now() }, { headers: CORS_HEADERS });
+      return Response.json({ ok: true, service: 'cayley-glider-multiplayer', tilesProxy: Boolean(env.GOOGLE_MAPS_API_KEY), ts: Date.now() }, { headers: CORS_HEADERS });
     }
 
     if (env.ASSETS) {

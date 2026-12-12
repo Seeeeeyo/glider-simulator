@@ -72,6 +72,6 @@ export default {
     loading: [0.54, 0.12],
     stallAlpha: [27, 6],
     takeoff: { flaps: 1.0, rotateKias: 128, vr: 128, pitch: 10 },
-    landing: { kias: 128, flaps: 1.0, throttle: 0.48, approachPitch: 5.2, flarePitch: 11.5 },
+    landing: { kias: 136, flaps: 1.0, throttle: 0.50, approachPitch: 5.6, flarePitch: 13.8 },
   },
 };

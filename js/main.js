@@ -2570,13 +2570,19 @@ loadNavaids().then((raw) => nav.setData(raw)).catch(() => {});
 const urlParams = new URLSearchParams(location.search);
 const urlPlane = urlParams.get('plane');
 const urlApt = urlParams.get('apt');
+const urlStart = urlParams.get('start');
+if (urlStart && ['demo', 'aerotow', 'winch', 'air', 'final'].includes(urlStart)) S.startMode = urlStart;
 setAircraft(urlPlane && AIRCRAFT[urlPlane] ? urlPlane : DEFAULT_AIRCRAFT);
-setAirport(urlApt || 'LSGS').then(() => {
+setAirport(urlApt || 'LSGS').then(async () => {
   mp.connect({
     plane: S.aircraftId,
     apt: S.airport ? S.airport.id : 'LSGS',
     aptName: S.airport ? S.airport.name : 'Sion',
   });
+  if (urlParams.get('autoland') === '1') {
+    await startFlight();
+    setAutoLand(true);
+  }
 });
 requestAnimationFrame(tick);
 

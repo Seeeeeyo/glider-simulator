@@ -33,7 +33,7 @@ export default {
     contacts: [
       { name: 'nose', r: [2.00, 0, 0.57], k: 60000, c: 2500, wheel: true },
       { name: 'main', r: [-0.27, 0, 0.67], k: 90000, c: 6300, wheel: true, brake: 'L' },
-      { name: 'tailwheel', r: [-4.90, 0, 0.35], k: 40000, c: 2000, wheel: true },
+      { name: 'tailwheel', r: [-4.90, 0, 0.35], k: 40000, c: 2000, wheel: true, steer: -0.65 },
       { name: 'tipL', r: [0.0, -8.5, -0.64], k: 30000, c: 3000 },
       { name: 'tipR', r: [0.0, 8.5, -0.64], k: 30000, c: 3000 },
       { name: 'belly', r: [1.0, 0, 0.47], k: 60000, c: 6000 },

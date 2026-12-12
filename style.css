@@ -1007,7 +1007,7 @@ body.record #keys, body.record #faults, body.record #credit, body.record #load {
 /* Intermediate & Tablet Breakpoint: stack HUD cleanly above Flight Action Bar & clear open drawers/popovers */
 @media (max-width: 1240px) {
   #hud {
-    bottom: calc(var(--flightbar-h, 36px) + clamp(22px, 2.8vh, 32px));
+    bottom: calc(var(--flightbar-h, 36px) + clamp(34px, 3.8vh, 44px));
     max-width: calc(100vw - 36px);
   }
   body:has(#hwDrawer:not([hidden]), #mpDrawer:not([hidden])) #hud {
@@ -1045,7 +1045,7 @@ body.record #keys, body.record #faults, body.record #credit, body.record #load {
   .hw-controls-grid, .mp-form-grid { grid-template-columns: 1fr; }
   #flightBar { left: 12px; right: 12px; bottom: 12px; gap: 5px; }
   #flightBar button { padding: 5px 8px; }
-  #hud { left: 14px; right: 14px; bottom: calc(var(--flightbar-h, 72px) + 20px); }
+  #hud { left: 14px; right: 14px; bottom: calc(var(--flightbar-h, 72px) + 28px); }
   #hwDrawer, #mpDrawer { left: 12px; right: 12px; width: auto; top: 12px; }
   #credit { display: none; }
 }

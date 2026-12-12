@@ -80,5 +80,6 @@ export default {
     climb: { kias: 48, fpm: [450, 55] },
     cruise: { altFt: 3000, throttle: 0.70, mixture: 0.72, ktas: [65, 4], gph: [4.1, 0.9] },
     glide: { kias: 48, ratio: [10.0, 1.5] },
+    landing: { kias: 43, approachPitch: -1.5, holdAttitude: true, rollFt: [290, 95] },
   },
 };

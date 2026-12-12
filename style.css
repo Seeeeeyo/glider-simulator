@@ -460,7 +460,7 @@ code {
   position: fixed;
   left: clamp(16px, 2.2vw, 32px);
   bottom: clamp(16px, 2.2vw, 26px);
-  max-width: min(500px, calc(100vw - 620px));
+  max-width: min(490px, calc(100vw - 680px));
   z-index: 3;
   pointer-events: none;
   text-shadow: 0 2px 10px rgba(11, 14, 19, 0.78);
@@ -510,7 +510,7 @@ code {
   flex-wrap: wrap;
   justify-content: flex-end;
   align-items: center;
-  max-width: min(570px, 52vw);
+  max-width: min(640px, 55vw);
   gap: 6px;
 }
 #flightBar button {
@@ -1005,7 +1005,7 @@ body.record #keys, body.record #faults, body.record #credit, body.record #load {
 }
 
 /* Intermediate & Tablet Breakpoint: stack HUD cleanly above Flight Action Bar & clear open drawers/popovers */
-@media (max-width: 1180px) {
+@media (max-width: 1240px) {
   #hud {
     bottom: calc(var(--flightbar-h, 36px) + clamp(22px, 2.8vh, 32px));
     max-width: calc(100vw - 36px);

@@ -25,8 +25,14 @@ var q = new URLSearchParams(location.search);
 var ppm = +(q.get('ppm') || store('ppm') || (navigator.maxTouchPoints > 1 ? 5.2 : 4.36));   // pixels per mm: about 5.2 on iPads, 4.36 on a 13.3 inch 1080p monitor
 var layoutPref = q.get('layout') || store('layout') || 'auto';
 var units = q.get('units') || store('units') || 'metric', ruler = false, last = null, lastAt = 0;
-function fit() { var k = window.devicePixelRatio || 1; cv.width = innerWidth * k; cv.height = innerHeight * k; }
-addEventListener('resize', fit); fit();
+var fitDirty = true;
+function fit() { fitDirty = true; }
+function syncPanelSize() {
+  var k = window.devicePixelRatio || 1, w = Math.max(1, Math.round(innerWidth * k)), h = Math.max(1, Math.round(innerHeight * k));
+  if (!fitDirty && cv.width === w && cv.height === h) return;
+  fitDirty = false; cv.width = w; cv.height = h;
+}
+addEventListener('resize', fit); syncPanelSize();
 addEventListener('keydown', function (e) {
   if (e.key === '+' || e.key === '=') ppm *= 1.01; else if (e.key === '-') ppm /= 1.01;
   else if (e.key === 'r' || e.key === 'R') ruler = !ruler; else if (e.key === 'u' || e.key === 'U') units = units === 'imperial' ? 'metric' : 'imperial';
@@ -65,6 +71,7 @@ function vario(now, climb) {
   gain.gain.setTargetAtTime(on ? 0.18 : 0, t, 0.012);
 }
 function frame(now) {
+  syncPanelSize();
   var k = window.devicePixelRatio || 1, live = last && now - lastAt < 2000, d = live ? last : GliderGauges.demo(now / 1000);
   var layout = layoutPref === 'auto' ? GliderGauges.pickLayout(innerWidth / ppm, innerHeight / ppm) : layoutPref;
   GliderGauges.drawPanel(ctx, cv.width, cv.height, ppm * k, d, units, layout);

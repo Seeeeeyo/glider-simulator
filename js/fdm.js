@@ -797,7 +797,8 @@ export class FlightModel {
           fn = sp > 1e-6 ? -N * mu * pvn / sp : 0;
           fe = sp > 1e-6 ? -N * mu * pve / sp : 0;
           scrape = Math.max(scrape, sp);
-          if (!this.crashed && (sp > 4 || pvd > 1.5 || cp.name === 'prop')) {
+          const isGliderTipRest = !ENG && cp.name.startsWith('tip') && sp <= 14.0 && pvd <= 2.4;
+          if (!this.crashed && !isGliderTipRest && (sp > 4 || pvd > 1.5 || cp.name === 'prop')) {
             this.crashed = cp.name === 'prop' ? 'Prop strike' : cp.name.startsWith('tip') ? 'Wingtip strike' : cp.name === 'tail' ? 'Tail strike' : 'Crashed';
           }
         }

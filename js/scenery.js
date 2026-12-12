@@ -332,9 +332,10 @@ ${COMMON_FRAG}
 varying vec3 vLocal;
 void main() {
   float dist = length(vRel);
-  vec3 dir = vRel / dist;
+  vec3 dir = vRel / max(dist, 1e-3);
   // walls and roofs share their corners, so the facet normal comes from the surface itself
-  vec3 n = normalize(cross(dFdx(vRel), dFdy(vRel)));
+  vec3 rawN = cross(dFdx(vRel), dFdy(vRel));
+  vec3 n = dot(rawN, rawN) > 1e-12 ? rawN * inversesqrt(dot(rawN, rawN)) : vec3(0.0, 1.0, 0.0);
   float roof = step(0.7, n.y);
   float id = vTint.a;
   // render, plaster, concrete, the odd ochre or rose one
@@ -414,7 +415,7 @@ varying float vUp;
 varying vec3 vLeaf;
 void main() {
   float dist = length(vRel);
-  vec3 dir = vRel / dist;
+  vec3 dir = vRel / max(dist, 1e-3);
   vec3 n = normalize(vN);
   vec3 albedo = pow(vTint.rgb, vec3(2.2));
   // clumps of foliage a metre or two across, fading to their average before they are finer than a pixel

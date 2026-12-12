@@ -410,16 +410,21 @@ canvas.addEventListener('pointermove', (e) => {
 canvas.addEventListener('wheel', (e) => { radius = Math.max(5.5, Math.min(30, radius + e.deltaY * 0.01)); e.preventDefault(); }, { passive: false });
 
   let isNarrow = window.innerWidth <= 860;
-  function resize() {
-    const w = window.innerWidth, h = window.innerHeight;
+  let lastW = 0, lastH = 0, lastDpr = 0, resizeDirty = true;
+  function syncStageSize() {
+    const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (!resizeDirty && w === lastW && h === lastH && dpr === lastDpr) return;
+    resizeDirty = false; lastW = w; lastH = h; lastDpr = dpr;
     isNarrow = w <= 860;
+    renderer.setPixelRatio(dpr);
     renderer.setSize(w, h, false);
-    camera.aspect = w / Math.max(1, h);
+    camera.aspect = w / h;
     camera.fov = isNarrow ? 50 : 42;
     camera.updateProjectionMatrix();
   }
-  window.addEventListener('resize', resize);
-  resize();
+  window.addEventListener('resize', () => { resizeDirty = true; });
+  syncStageSize();
 
   const qPlane = new URLSearchParams(location.search).get('plane');
   loadPlane(qPlane && ALL_PLANES[qPlane] ? qPlane : 'c172s');
@@ -427,6 +432,7 @@ canvas.addEventListener('wheel', (e) => { radius = Math.max(5.5, Math.min(30, ra
   let last = performance.now();
   function loop(now) {
     requestAnimationFrame(loop);
+    syncStageSize();
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     if (autoSpin) yaw += dt * 0.25;

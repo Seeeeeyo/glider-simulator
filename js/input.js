@@ -87,7 +87,7 @@ export class Input {
     return !this.padState.hasPedals;
   }
 
-  apply(dt, fm, apOn) {
+  apply(dt, fm, apOn, autoLandOn = false) {
     const k = this.keys, c = fm.ctl, o = fm.out, C = fm.def.controls;
     const pad = this.pollGamepad();
     const assist = this.autoCoordActive;
@@ -106,6 +106,13 @@ export class Input {
     y.roll = move(y.roll, rollKey * Math.max(q, 0.45), 2.6, 4.0);
     y.yaw = move(y.yaw, yawKey, 2.3, 3.6);
 
+    this.manual = pitchKey !== 0 || rollKey !== 0 || Math.abs(pad.pitch) > 0.06 || Math.abs(pad.roll) > 0.06;
+    if (autoLandOn) {
+      this.trimHeld = false;
+      this._trimCapture = null;
+      return;
+    }
+
     // Stick Spring-Trim Paddle (Pico Button 2 / GP10, or keyboard Tab):
     // Hold paddle at desired attitude and relax the stick back to neutral -> elevator stays trimmed!
     const trimPaddle = pad.buttons[1] || k.has('Tab');
@@ -122,7 +129,6 @@ export class Input {
       this._trimCapture = null;
     }
 
-    this.manual = pitchKey !== 0 || rollKey !== 0 || Math.abs(pad.pitch) > 0.06 || Math.abs(pad.roll) > 0.06;
     if (!apOn) {
       c.pitch = clamp(y.pitch + pad.pitch + this.bias, -1, 1);
       if (assist && !o.onGround && rollKey === 0 && Math.abs(pad.roll) < 0.05) {

@@ -484,7 +484,19 @@ class XCComputer {
       }
     }
 
-    // Runways
+    // Runways + extended approach centerline feather for active runway
+    if (d.dep) {
+      const featherLen = d.jet ? 9000 : 4800;
+      const ux = Math.sin(d.dep.heading || 0), uy = Math.cos(d.dep.heading || 0);
+      const [tx, ty] = toMap(d.dep.e - d.e, d.dep.n - d.n);
+      const [fx, fy] = toMap(d.dep.e - ux * featherLen - d.e, d.dep.n - uy * featherLen - d.n);
+      x.save();
+      x.strokeStyle = d.autoLand ? 'rgba(56, 214, 107, 0.72)' : 'rgba(245, 243, 236, 0.32)';
+      x.lineWidth = d.autoLand ? 1.8 : 1.3;
+      x.setLineDash([4, 4]);
+      x.beginPath(); x.moveTo(tx, ty); x.lineTo(fx, fy); x.stroke();
+      x.restore();
+    }
     if (d.runways) {
       x.strokeStyle = '#f4f4ee'; x.lineWidth = 2.5;
       for (const rw of d.runways) {
@@ -556,6 +568,51 @@ class XCComputer {
     x.restore();
     x.fillStyle = '#9ccaff'; x.font = `600 11px ${FONT}`; x.textAlign = 'left';
     x.fillText(`${wSpd} ${metric ? 'km/h' : 'kt'}`, 10, 88);
+
+    // ILS Localizer & Glideslope deviation diamonds when on approach or in Auto-Land
+    const showIls = d.ils && d.ils.valid && (d.autoLand || (d.ils.distM < (d.jet ? 14000 : 7500) && d.ils.along < 400));
+    if (showIls) {
+      const ils = d.ils;
+      // Top-right ILS / Auto-Land status tag
+      x.fillStyle = d.autoLand ? '#38d66b' : '#f5f3ec';
+      x.font = `700 10px ${FONT}`;
+      x.textAlign = 'right';
+      x.fillText(d.autoLand ? `AUTOLAND · ${d.autoLand}` : `ILS RW${ils.rwy}`, W - 10, 56);
+
+      // Right-hand Vertical Glideslope Scale
+      const gx = W - 16, gy0 = 118, gSpan = 42;
+      x.fillStyle = 'rgba(11, 14, 19, 0.78)';
+      x.fillRect(gx - 7, gy0 - gSpan - 6, 14, gSpan * 2 + 12);
+      x.strokeStyle = '#b8b6ae'; x.lineWidth = 1.4;
+      x.beginPath(); x.moveTo(gx - 6, gy0); x.lineTo(gx + 6, gy0); x.stroke();
+      x.fillStyle = '#85888e';
+      for (const dot of [-4, -2, 2, 4]) {
+        x.beginPath(); x.arc(gx, gy0 - (dot / 5) * gSpan, 1.6, 0, 7); x.fill();
+      }
+      const gsY = gy0 - clamp(ils.gsDots || 0, -5, 5) / 5 * gSpan;
+      const gsCol = Math.abs(ils.gsDots || 0) < 1.6 ? '#38d66b' : '#ff5b1f';
+      x.fillStyle = gsCol;
+      x.beginPath();
+      x.moveTo(gx, gsY - 5); x.lineTo(gx + 4.5, gsY); x.lineTo(gx, gsY + 5); x.lineTo(gx - 4.5, gsY);
+      x.closePath(); x.fill();
+
+      // Bottom Horizontal Localizer Scale
+      const lx0 = W / 2, ly = 182, lSpan = 52;
+      x.fillStyle = 'rgba(11, 14, 19, 0.78)';
+      x.fillRect(lx0 - lSpan - 6, ly - 7, lSpan * 2 + 12, 14);
+      x.strokeStyle = '#b8b6ae'; x.lineWidth = 1.4;
+      x.beginPath(); x.moveTo(lx0, ly - 6); x.lineTo(lx0, ly + 6); x.stroke();
+      x.fillStyle = '#85888e';
+      for (const dot of [-4, -2, 2, 4]) {
+        x.beginPath(); x.arc(lx0 + (dot / 5) * lSpan, ly, 1.6, 0, 7); x.fill();
+      }
+      const locX = lx0 + clamp(ils.locDots || 0, -5, 5) / 5 * lSpan;
+      const locCol = Math.abs(ils.locDots || 0) < 1.6 ? '#38d66b' : '#ff5b1f';
+      x.fillStyle = locCol;
+      x.beginPath();
+      x.moveTo(locX, ly - 4.5); x.lineTo(locX + 5, ly); x.lineTo(locX, ly + 4.5); x.lineTo(locX - 5, ly);
+      x.closePath(); x.fill();
+    }
     x.restore();
 
     // Bottom data boxes: Fighter Jet vs Powered GA vs Sailplane
@@ -661,19 +718,22 @@ export function buildCockpit(def = null) {
     return gauge;
   };
 
-  // Top row (80 mm primary instruments): ASI · Vario/VSI · Altimeter
-  const g = {
-    asi:     mount(new GliderASI(lim, powered, isJet), -0.108, 0.382, 0.044),
-    vario:   mount(new GliderVario(powered, isJet),     0.000, 0.392, 0.045),
-    alt:     mount(new GliderAlt(),                     0.108, 0.382, 0.044),
-    // Flanking 57 mm instruments: Compass (left), Slip/Turn (bottom), Engine Tach / N1% or G-Meter (right)
-    compass: mount(new GliderCompass(),                -0.118, 0.278, 0.033),
-    slip:    mount(new GliderSlipTurn(),                0.000, 0.192, 0.032),
-    g:       mount(powered ? new EngineTach(def.engine.rpmMax || 2700, isJet) : new GliderGMeter(), 0.118, 0.278, 0.033),
-  };
+    // Top row (80 mm primary instruments): ASI · Vario/VSI · Altimeter
+    const g = {
+      asi:     mount(new GliderASI(lim, powered, isJet), -0.108, 0.382, 0.044),
+      vario:   mount(new GliderVario(powered, isJet),     0.000, 0.392, 0.045),
+      alt:     mount(new GliderAlt(),                     0.108, 0.382, 0.044),
+      // Flanking 57 mm instruments: Compass (left), Slip/Turn (bottom), Engine Tach / N1% or G-Meter (right)
+      compass: mount(new GliderCompass(),                -0.118, 0.278, 0.033),
+      slip:    mount(new GliderSlipTurn(),                0.000, 0.192, 0.032),
+      g:       mount(powered ? new EngineTach(def.engine.rpmMax || 2700, isJet) : new GliderGMeter(), 0.118, 0.278, 0.033),
+    };
+    const canvasTexList = [g.asi.tex, g.vario.tex, g.alt.tex, g.compass.tex, g.slip.tex, g.g.tex];
 
   // Center XC Moving Map & Glide Computer Display
   const xc = new XCComputer();
+  canvasTexList.push(xc.tex);
+  const flushedVersions = new Int32Array(canvasTexList.length).fill(-1);
   const xcMat = new THREE.MeshStandardMaterial({ map: xc.tex, emissive: 0xffffff, emissiveMap: xc.tex, emissiveIntensity: 0.55, roughness: 0.35 });
   const xcMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.118, 0.088), xcMat);
   xcMesh.position.set(0, 0.285, PZ + 0.017);
@@ -786,6 +846,17 @@ export function buildCockpit(def = null) {
 
   return {
     group, interior, canopyOverlay, gauges: g,
+    // Pre-upload any dirty 2D CanvasTextures before FBO render passes start to prevent mid-pass Metal encoder flushes
+    flushTextures(renderer) {
+      if (!renderer || !renderer.initTexture) return;
+      for (let i = 0; i < canvasTexList.length; i++) {
+        const tex = canvasTexList[i];
+        if (tex.version > 0 && tex.version !== flushedVersions[i]) {
+          flushedVersions[i] = tex.version;
+          renderer.initTexture(tex);
+        }
+      }
+    },
     triggerTowPull() { towPullAnim = 1.0; },
     setCanopyOnly(only) {
       interior.visible = !only;

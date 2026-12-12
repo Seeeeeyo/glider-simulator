@@ -14,10 +14,23 @@ uniform vec2 uTexel;
 uniform vec2 uCloudSize;
 varying vec2 vUv;
 
+vec4 safeTap4(vec4 v) {
+  return vec4(
+    v.r >= 0.0 && v.r < 65000.0 ? v.r : 0.0,
+    v.g >= 0.0 && v.g < 65000.0 ? v.g : 0.0,
+    v.b >= 0.0 && v.b < 65000.0 ? v.b : 0.0,
+    v.a >= 0.0 && v.a <= 1.0 ? v.a : 1.0
+  );
+}
+
 void main() {
   vec4 sceneCenter = texture2D(uScene, vUv);
-  vec3 s = sceneCenter.rgb;
-  float d0 = sceneCenter.a;
+  vec3 s = vec3(
+    sceneCenter.r >= 0.0 && sceneCenter.r < 65000.0 ? sceneCenter.r : 0.0,
+    sceneCenter.g >= 0.0 && sceneCenter.g < 65000.0 ? sceneCenter.g : 0.0,
+    sceneCenter.b >= 0.0 && sceneCenter.b < 65000.0 ? sceneCenter.b : 0.0
+  );
+  float d0 = sceneCenter.a >= 0.0 && sceneCenter.a < 65000.0 ? sceneCenter.a : 9000.0;
   float deadzone = 0.14 * d0 + 0.02;
   float invThr = 1.0 / max(0.16 * d0, 0.08);
 
@@ -40,8 +53,9 @@ void main() {
     for (int dx = -1; dx <= 1; dx++) {
       float sx = dx == -1 ? wx.x : (dx == 0 ? wx.y : wx.z);
       vec2 uvTap = (i0 + vec2(float(dx), float(dy)) + 0.5) * uTexel;
-      float dtap = texture2D(uScene, uvTap).a;
-      vec4 ctap = texture2D(uCloud, uvTap);
+      float rawD = texture2D(uScene, uvTap).a;
+      float dtap = rawD >= 0.0 && rawD < 65000.0 ? rawD : d0;
+      vec4 ctap = safeTap4(texture2D(uCloud, uvTap));
       float err = abs(dtap - d0);
       if (err < bestErr) { bestErr = err; bestTap = ctap; }
       float rel = max(0.0, err - deadzone) * invThr;
@@ -71,7 +85,12 @@ varying vec2 vUv;
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 
 vec3 toneSample(vec2 uv) {
-  vec3 c = max(texture2D(uTex, uv).rgb, 0.0) * uExposure;
+  vec3 raw = texture2D(uTex, uv).rgb;
+  vec3 c = vec3(
+    raw.r >= 0.0 && raw.r < 65000.0 ? raw.r : 0.0,
+    raw.g >= 0.0 && raw.g < 65000.0 ? raw.g : 0.0,
+    raw.b >= 0.0 && raw.b < 65000.0 ? raw.b : 0.0
+  ) * uExposure;
   return aces(c * 0.82);
 }
 
@@ -97,7 +116,7 @@ void main() {
   // Subtle curved plexiglass sun glare & faint canopy micro-scratches when looking toward sun
   if (uSunGlare > 0.005) {
     float radial = exp(-dot(q, q) * 3.8);
-    float scratch = pow(max(0.0, sin((vUv.x * 46.0 + vUv.y * 19.0)) * sin((vUv.x * 13.0 - vUv.y * 37.0))), 8.0);
+    float scratch = pow(max(1e-6, sin((vUv.x * 46.0 + vUv.y * 19.0)) * sin((vUv.x * 13.0 - vUv.y * 37.0))), 8.0);
     c = clamp(c + vec3(1.0, 0.94, 0.84) * uSunGlare * (0.24 * radial + 0.10 * scratch), 0.0, 1.0);
   }
   // Progressive cumulus cloud-entry whiteout (IMC)
@@ -105,7 +124,7 @@ void main() {
     c = mix(c, vec3(0.84, 0.87, 0.91), clamp(uCloudFog, 0.0, 0.94));
   }
   c = mix(c, vec3(dot(c, vec3(0.3, 0.55, 0.15))), uGrey);
-  c = pow(c, vec3(1.0 / 2.2));
+  c = pow(max(c, vec3(0.0)), vec3(1.0 / 2.2));
   float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   gl_FragColor = vec4(c * uFade + (n - 0.5) / 255.0, 1.0);
 }`;
@@ -122,8 +141,9 @@ export class Pipeline {
     this.rtCloud = new THREE.WebGLRenderTarget(4, 4, { ...hdr, depthBuffer: false });
     this.rtComp = new THREE.WebGLRenderTarget(4, 4, { ...hdr, depthBuffer: true, samples: maxSamples });
     this.msaaSamples = maxSamples;
+    this._lockMsaaRenderbuffer();
     this.composite = new THREE.ShaderMaterial({
-      vertexShader: QUAD_VERT, fragmentShader: COMPOSITE, depthTest: false, depthWrite: false,
+      vertexShader: QUAD_VERT, fragmentShader: COMPOSITE, depthTest: false, depthWrite: false, blending: THREE.NoBlending, toneMapped: false,
       uniforms: {
         uScene: { value: this.rtScene.texture },
         uCloud: { value: this.rtCloud.texture },
@@ -132,7 +152,7 @@ export class Pipeline {
       },
     });
     this.final = new THREE.ShaderMaterial({
-      vertexShader: QUAD_VERT, fragmentShader: FINAL, depthTest: false, depthWrite: false,
+      vertexShader: QUAD_VERT, fragmentShader: FINAL, depthTest: false, depthWrite: false, blending: THREE.NoBlending, toneMapped: false,
       uniforms: {
         uTex: { value: this.rtComp.texture },
         uExposure: { value: 1 },
@@ -144,14 +164,29 @@ export class Pipeline {
         uInvRes: { value: new THREE.Vector2(1 / 1920, 1 / 1080) },
       },
     });
-    this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.composite);
+    const quadGeo = new THREE.PlaneGeometry(2, 2);
+    this.quad = new THREE.Mesh(quadGeo, this.composite);
     this.quad.frustumCulled = false;
     this.quadScene = new THREE.Scene();
     this.quadScene.add(this.quad);
     this.quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+    // Drawn first inside the near MSAA pass (after shadowMap completes) so rtComp resolves once with zero mid-pass FBO switches
+    this.backdrop = new THREE.Mesh(quadGeo, this.composite);
+    this.backdrop.frustumCulled = false;
+    this.backdrop.matrixAutoUpdate = false;
+    this.backdrop.renderOrder = -10000;
+
     this.cloudScale = 0.72;
     this._w = 4;
     this._h = 4;
+  }
+  _lockMsaaRenderbuffer() {
+    // Force persistent WebGL2 multisample renderbuffers instead of transient EXT_multisampled_render_to_texture,
+    // which discards tile color attachments on mid-frame flushes (shadow maps, canvas gauge uploads) on Metal/TBDR GPUs.
+    if (this.r.properties && this.msaaSamples > 0) {
+      this.r.properties.get(this.rtComp).__useRenderToTexture = false;
+    }
   }
   setQuality({ cloudScale = 0.72, sharpness = 0.68 } = {}) {
     this.cloudScale = cloudScale;
@@ -163,6 +198,7 @@ export class Pipeline {
     this._h = h;
     this.rtScene.setSize(w, h);
     this.rtComp.setSize(w, h);
+    this._lockMsaaRenderbuffer();
     this.final.uniforms.uInvRes.value.set(1 / Math.max(1, w), 1 / Math.max(1, h));
     const cw = Math.max(2, Math.round(w * this.cloudScale)), ch = Math.max(2, Math.round(h * this.cloudScale));
     this.rtCloud.setSize(cw, ch);
@@ -180,18 +216,21 @@ export class Pipeline {
     r.setRenderTarget(this.rtCloud);
     r.render(this.quadScene, this.quadCam);
 
-    this.quad.material = this.composite;
     r.setRenderTarget(this.rtComp);
-    r.clear();
-    r.render(this.quadScene, this.quadCam);
-    r.clearDepth();
-    r.render(near, nearCam);
+    near.add(this.backdrop);
+    try {
+      r.autoClear = true;
+      r.render(near, nearCam);
+    } finally {
+      r.autoClear = false;
+      near.remove(this.backdrop);
+    }
 
-    this.final.uniforms.uExposure.value = exposure;
-    this.final.uniforms.uFade.value = fade;
-    this.final.uniforms.uGrey.value = grey;
-    this.final.uniforms.uCloudFog.value = cloudFog;
-    this.final.uniforms.uSunGlare.value = sunGlare;
+    this.final.uniforms.uExposure.value = Number.isFinite(exposure) && exposure > 0 ? exposure : 1;
+    this.final.uniforms.uFade.value = Number.isFinite(fade) && fade > 0 ? fade : 1;
+    this.final.uniforms.uGrey.value = Number.isFinite(grey) ? grey : 0;
+    this.final.uniforms.uCloudFog.value = Number.isFinite(cloudFog) ? cloudFog : 0;
+    this.final.uniforms.uSunGlare.value = Number.isFinite(sunGlare) ? sunGlare : 0;
     this.quad.material = this.final;
     r.setRenderTarget(null);
     r.render(this.quadScene, this.quadCam);

@@ -66,7 +66,7 @@ vec3 skyRadiance(vec3 dir) {
   float c = dot(dir, uSunDir);
   float pR = 0.0597 * (1.0 + c * c);
   float g = 0.76;
-  float pM = 0.0796 * (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, 1.5);
+  float pM = 0.0796 * (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * c, 1e-4), 1.5);
   vec3 L = uSunE * uTwilight * (tR * pR + tM * (pM + 0.02)) * mv * exp(-tau * ms) * expm1Ratio(tau * (mv - ms));
   // light scattered more than once: a soft grey-blue floor under everything
   L += uSunE * uTwilight * 0.012 * (tR + tM) * mv / (1.0 + 0.12 * mv) * exp(-tau * ms * 0.35);
@@ -119,7 +119,7 @@ export function sunPosition(date, latDeg, lonDeg) {
   const lst = (gmst * 15 + lonDeg) * rad;
   const ha = lst - ra;
   const lat = latDeg * rad;
-  const sinAlt = Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(ha);
+  const sinAlt = Math.max(-1, Math.min(1, Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(ha)));
   const alt = Math.asin(sinAlt);
   const az = Math.atan2(-Math.cos(dec) * Math.sin(ha), Math.sin(dec) * Math.cos(lat) - Math.cos(dec) * Math.cos(ha) * Math.sin(lat));
   return { alt, az, east: Math.cos(alt) * Math.sin(az), up: Math.sin(alt), north: Math.cos(alt) * Math.cos(az) };

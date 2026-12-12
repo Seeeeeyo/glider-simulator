@@ -244,7 +244,7 @@ vec3 water(vec3 dir, vec2 xz, float shade, vec3 body, float foot) {
 void main() {
   vec3 albedo = texture2D(map, vUv, -0.35).rgb;
   float dist = length(vRel);
-  vec3 dir = vRel / dist;
+  vec3 dir = vRel / max(dist, 1e-3);
   float wet = smoothstep(0.30, 0.70, texture2D(uWater, vUv * uWaterUV.xy + uWaterUV.zw).r);
   if (wet > 0.0) {
     // white things afloat in the picture (boats, pontoons, surf) stay as photographed

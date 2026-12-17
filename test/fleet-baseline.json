@@ -1,0 +1,53 @@
+{
+  "ask21": [
+    "Circulation at 70 % span, vs the root"
+  ],
+  "asg29": [
+    "Stall speed, flaps up",
+    "Stall angle of attack",
+    "Recovers after releasing the stick"
+  ],
+  "arcus": [
+    "Stall speed, flaps up"
+  ],
+  "js1": [
+    "Stall speed, flaps up",
+    "Stall angle of attack",
+    "Recovers after releasing the stick"
+  ],
+  "pa28": [
+    "Landing ground roll"
+  ],
+  "j3": [
+    "Glide ratio at 48 KIAS, engine out"
+  ],
+  "dr400": [
+    "Landing ground roll"
+  ],
+  "extra300": [
+    "Parking brake holds at full power",
+    "Takeoff ground roll",
+    "Distance to clear 50 ft",
+    "Roll rate, full aileron, 145 KIAS",
+    "Landing ground roll"
+  ],
+  "f16": [
+    "Phugoid period, hands off"
+  ],
+  "fa18": [
+    "Phugoid period, hands off"
+  ],
+  "f15": [
+    "Phugoid period, hands off"
+  ],
+  "f22": [
+    "Phugoid period, hands off",
+    "Survives the landing"
+  ],
+  "rafale": [
+    "Phugoid period, hands off",
+    "Stall angle of attack",
+    "Recovers after releasing the stick",
+    "Survives the landing"
+  ]
+}

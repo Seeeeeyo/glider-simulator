@@ -307,18 +307,21 @@ class GliderSlipTurn extends Gauge {
   }
 }
 
-// 6. Sailplane Accelerometer (G-Meter, -3g to +6g with max/min memory pointers)
+// 6. Accelerometer (G-Meter, default -3g to +6g for sailplanes, or -3g..+9g / -10g..+10g for jets & aerobatics)
 class GliderGMeter extends Gauge {
-  constructor() {
+  constructor(gMin = -3, gMax = 6) {
     super();
-    this.ang = (g) => -135 + ((Math.max(-3, Math.min(6, g)) + 3) / 9) * 270;
+    this.gMin = gMin; this.gMax = gMax;
+    const span = gMax - gMin;
+    this.ang = (g) => -135 + ((Math.max(gMin, Math.min(gMax, g)) - gMin) / span) * 270;
     const x = this.fx; faceBase(x);
-    arc(x, this.ang(5.3), this.ang(6), 108, 7, '#e03a2e');
-    arc(x, this.ang(-3), this.ang(-2.65), 108, 7, '#e03a2e');
-    for (let g = -3; g <= 6; g += 0.5) {
-      const big = g % 1 === 0;
+    arc(x, this.ang(gMax * 0.88), this.ang(gMax), 108, 7, '#e03a2e');
+    arc(x, this.ang(gMin), this.ang(gMin * 0.88), 108, 7, '#e03a2e');
+    const step = span > 12 ? 1 : 0.5, lab = span > 12 ? 2 : 1;
+    for (let g = gMin; g <= gMax + 1e-6; g += step) {
+      const big = Math.abs(g % lab) < 1e-4;
       tick(x, this.ang(g), big ? 94 : 103, 113, big ? 2.6 : 1.5);
-      if (big) label(x, g, this.ang(g), 74, 19);
+      if (big) label(x, g, this.ang(g), 74, span > 12 ? 16 : 19);
     }
     text(x, 'G-LOAD', C, C + 48, 12, '#9aa0a8', 600);
     this.maxG = 1; this.minG = 1;
@@ -326,8 +329,8 @@ class GliderGMeter extends Gauge {
   resetPeaks() { this.maxG = 1; this.minG = 1; this.last = null; }
   draw(gVal) {
     const g = Number.isFinite(gVal) ? gVal : 1;
-    if (g > this.maxG) this.maxG = Math.min(6, g);
-    if (g < this.minG) this.minG = Math.max(-3, g);
+    if (g > this.maxG) this.maxG = Math.min(this.gMax, g);
+    if (g < this.minG) this.minG = Math.max(this.gMin, g);
     const key = Math.round(g * 40) + Math.round(this.maxG * 20) * 1000;
     if (key === this.last) return; this.last = key;
     const x = this.begin();
@@ -430,11 +433,11 @@ class XCComputer {
     x.fillStyle = '#f4f4ee'; x.font = `700 15px ${FONT}`;
     x.fillText(`${distStr} · ${String(Math.round(d.brg || 0) % 360).padStart(3, '0')}°`, 76, 22);
 
-    const arrM = d.arrivalM || 0;
+    const arrM = d.arrivalM;
     const arrVal = Math.round(metric ? arrM : arrM / FT);
-    const arrCol = arrM >= 150 ? '#3ee075' : arrM >= 0 ? '#f5b82e' : '#f05448';
+    const arrCol = arrM == null ? '#f05448' : arrM >= 150 ? '#3ee075' : arrM >= 0 ? '#f5b82e' : '#f05448';
     x.fillStyle = arrCol; x.font = `800 16px ${FONT}`; x.textAlign = 'right';
-    x.fillText(`${arrVal >= 0 ? '+' : ''}${arrVal} ${metric ? 'm' : 'ft'}`, W - 12, 22);
+    x.fillText(arrM == null ? 'NO GLIDE' : `${arrVal >= 0 ? '+' : ''}${arrVal} ${metric ? 'm' : 'ft'}`, W - 12, 22);
 
     // Moving map area (track-up)
     const mx = W / 2, my = 124, mr = 64;
@@ -577,7 +580,7 @@ class XCComputer {
       x.fillStyle = d.autoLand ? '#38d66b' : '#f5f3ec';
       x.font = `700 10px ${FONT}`;
       x.textAlign = 'right';
-      x.fillText(d.autoLand ? `AUTOLAND · ${d.autoLand}` : `ILS RW${ils.rwy}`, W - 10, 56);
+      x.fillText(d.autoLand ? `SYN AP · ${d.autoLand}` : `SYN RW${ils.rwy}`, W - 10, 56);
 
       // Right-hand Vertical Glideslope Scale
       const gx = W - 16, gy0 = 118, gSpan = 42;
@@ -649,12 +652,829 @@ class XCComputer {
   }
 }
 
-export function buildCockpit(def = null) {
+// ------------------------------------------------------------------ GA & IFR Avionics Instruments (from Cayley upstream, upgraded to 2x Retina)
+const deg3 = (v) => String(((Math.round(v) % 360) + 360) % 360).padStart(3, '0');
+const CDI_DOT = 12;
+
+function drawFlag(x, px, py, w, txt) {
+  x.fillStyle = '#d2362b'; x.fillRect(px - w / 2, py - 9, w, 18);
+  text(x, txt, px, py + 0.5, 12, '#ffffff', 700);
+}
+
+// Vacuum / Gyro Artificial Horizon (Attitude Director Indicator)
+class AttitudeHorizon extends Gauge {
+  constructor() { super(); this.fx.clearRect(0, 0, S, S); }
+  draw(ind) {
+    const pitch = ind.pitch || 0, roll = ind.roll || 0;
+    const key = Math.round(pitch * 2000) + Math.round(roll * 2000) * 7919;
+    if (key === this.last) return; this.last = key;
+    const x = this.x; x.clearRect(0, 0, S, S);
+    x.fillStyle = '#0c0c0d'; x.beginPath(); x.arc(C, C, C, 0, 7); x.fill();
+    x.save();
+    x.beginPath(); x.arc(C, C, 112, 0, 7); x.clip();
+    x.translate(C, C); x.rotate(-roll);
+    // Outer bank ring
+    x.fillStyle = '#387ec8'; x.fillRect(-200, -200, 400, 200);
+    x.fillStyle = '#6c4826'; x.fillRect(-200, 0, 400, 200);
+    x.strokeStyle = '#f4f4f0'; x.lineWidth = 2;
+    for (const b of [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60]) {
+      const a = b * D2R, r0 = b % 30 === 0 ? 92 : (Math.abs(b) === 45 ? 96 : 100);
+      x.beginPath(); x.moveTo(Math.sin(a) * r0, -Math.cos(a) * r0); x.lineTo(Math.sin(a) * 112, -Math.cos(a) * 112); x.stroke();
+    }
+    // Inner pitch sphere
+    x.beginPath(); x.arc(0, 0, 88, 0, 7); x.clip();
+    const pp = 2.7, py = clamp(pitch * R2D, -34, 34) * pp;
+    x.fillStyle = '#458ad4'; x.fillRect(-200, -320 + py, 400, 320);
+    x.fillStyle = '#79532f'; x.fillRect(-200, py, 400, 320);
+    x.strokeStyle = '#f4f4f0'; x.lineWidth = 2.5;
+    x.beginPath(); x.moveTo(-200, py); x.lineTo(200, py); x.stroke();
+    x.lineWidth = 1.8; x.fillStyle = '#f4f4f0'; x.font = `600 12px ${FONT}`; x.textAlign = 'center'; x.textBaseline = 'middle';
+    for (let d = -30; d <= 30; d += 5) {
+      if (d === 0) continue;
+      const y = py - d * pp, w = d % 10 === 0 ? 26 : 13;
+      x.beginPath(); x.moveTo(-w, y); x.lineTo(w, y); x.stroke();
+      if (d % 10 === 0) { x.fillText(Math.abs(d), -w - 12, y); x.fillText(Math.abs(d), w + 12, y); }
+    }
+    x.restore();
+    // Fixed sky pointer & miniature aeroplane gull-wing bars
+    x.fillStyle = '#f39a1e';
+    x.beginPath(); x.moveTo(C, C - 88); x.lineTo(C - 7, C - 74); x.lineTo(C + 7, C - 74); x.closePath(); x.fill();
+    x.strokeStyle = '#f39a1e'; x.lineWidth = 5; x.lineCap = 'round';
+    x.beginPath();
+    x.moveTo(C - 62, C); x.lineTo(C - 24, C); x.lineTo(C - 24, C + 9);
+    x.moveTo(C + 62, C); x.lineTo(C + 24, C); x.lineTo(C + 24, C + 9);
+    x.stroke();
+    x.fillStyle = '#f39a1e'; x.beginPath(); x.arc(C, C, 4, 0, 7); x.fill();
+    this.end();
+  }
+}
+
+// Directional Gyro (Heading Indicator) with Autopilot Heading Bug
+class HeadingGyro extends Gauge {
+  constructor() { super(); this.fx.clearRect(0, 0, S, S); }
+  draw(ind, bugRad) {
+    const hdgRad = ind.heading || 0;
+    const key = Math.round(hdgRad * R2D * 5) + (bugRad == null ? 0 : Math.round(bugRad * R2D) * 4001);
+    if (key === this.last) return; this.last = key;
+    const x = this.x; faceBase(x);
+    x.save(); x.translate(C, C); x.rotate(-hdgRad); x.translate(-C, -C);
+    for (let d = 0; d < 360; d += 5) tick(x, d, d % 10 ? 101 : 94, 112, d % 10 ? 1.5 : 2.4);
+    const names = { 0: 'N', 90: 'E', 180: 'S', 270: 'W' };
+    for (let d = 0; d < 360; d += 30) {
+      const [px, py] = pol(76, d);
+      x.save(); x.translate(px, py); x.rotate(d * D2R);
+      x.fillStyle = names[d] === 'N' ? '#ff5b1f' : '#f4f4f0';
+      x.font = `600 ${names[d] ? 23 : 19}px ${FONT}`; x.textAlign = 'center'; x.textBaseline = 'middle';
+      x.fillText(names[d] || d / 10, 0, 1); x.restore();
+    }
+    if (bugRad != null) {
+      x.save(); x.translate(C, C); x.rotate(bugRad);
+      x.fillStyle = '#f39a1e'; x.fillRect(-9, -120, 18, 9); x.restore();
+    }
+    x.restore();
+    x.fillStyle = '#f4f4f0'; x.beginPath(); x.moveTo(C, C - 96); x.lineTo(C - 6, C - 116); x.lineTo(C + 6, C - 116); x.closePath(); x.fill();
+    x.strokeStyle = '#f39a1e'; x.lineWidth = 3.5; x.lineCap = 'round';
+    x.beginPath(); x.moveTo(C, C - 40); x.lineTo(C, C + 34); x.moveTo(C - 30, C - 6); x.lineTo(C + 30, C - 6); x.moveTo(C - 12, C + 28); x.lineTo(C + 12, C + 28); x.stroke();
+    this.end();
+  }
+}
+
+// VOR / ILS Course Deviation Indicator (OBS card + Localizer + Glideslope + NAV/GS flags)
+class VorIls extends Gauge {
+  constructor() {
+    super();
+    const x = this.fx; faceBase(x);
+    for (let d = 0; d < 360; d += 5) tick(x, d, d % 10 ? 106 : 100, 115, d % 10 ? 1.5 : 2.4);
+    const names = { 0: 'N', 90: 'E', 180: 'S', 270: 'W' };
+    for (let d = 0; d < 360; d += 30) {
+      const [px, py] = pol(87, d);
+      x.save(); x.translate(px, py); x.rotate(d * D2R);
+      x.fillStyle = '#f4f4f0'; x.font = `600 ${names[d] ? 18 : 16}px ${FONT}`; x.textAlign = 'center'; x.textBaseline = 'middle';
+      x.fillText(names[d] || d / 10, 0, 1); x.restore();
+    }
+  }
+  draw(nv) {
+    const c = nv?.cdi;
+    const ok = !!c?.valid, gsOk = ok && c.gsValid;
+    const obs = c?.obs ?? 0;
+    const dots = ok ? clamp(c.dots, -5, 5) : 0;
+    const gdots = gsOk ? clamp(c.gsDots, -5, 5) : 0;
+    const tf = ok ? c.toFrom : 0;
+    const key = `${Math.round(obs * 4)} ${Math.round(dots * CDI_DOT * 2)} ${Math.round(gdots * CDI_DOT * 2)} ${tf} ${ok} ${gsOk}`;
+    if (key === this.last) return; this.last = key;
+    const x = this.x; x.clearRect(0, 0, S, S);
+    x.save(); x.translate(C, C); x.rotate(-obs * D2R); x.drawImage(this.face, 0, 0, S * HI, S * HI, -C, -C, S, S); x.restore();
+    x.fillStyle = '#0b0b0c'; x.beginPath(); x.arc(C, C, 75, 0, 7); x.fill();
+    x.strokeStyle = '#34343a'; x.lineWidth = 1.5; x.stroke();
+    x.fillStyle = '#f4f4f0';
+    for (let i = 1; i <= 5; i++) {
+      for (const s of [-1, 1]) {
+        x.beginPath(); x.arc(C + s * i * CDI_DOT, C, 2.3, 0, 7); x.fill();
+        x.beginPath(); x.arc(C, C + s * i * CDI_DOT, 2.3, 0, 7); x.fill();
+      }
+    }
+    x.strokeStyle = '#f4f4f0'; x.lineWidth = 1.6; x.beginPath(); x.arc(C, C, 6, 0, 7); x.stroke();
+    if (!ok) drawFlag(x, C - 36, C - 34, 38, 'NAV');
+    if (!gsOk) drawFlag(x, C - 36, C + 34, 30, 'GS');
+    if (tf) {
+      const py = C - tf * 34;
+      x.fillStyle = '#f4f4f0';
+      x.beginPath(); x.moveTo(C + 36, py - tf * 9); x.lineTo(C + 27, py + tf * 6); x.lineTo(C + 45, py + tf * 6); x.closePath(); x.fill();
+      text(x, tf > 0 ? 'TO' : 'FR', C + 36, py + tf * 15, 9, '#cfcfca', 600);
+    }
+    x.save(); x.beginPath(); x.arc(C, C, 73, 0, 7); x.clip();
+    x.shadowColor = 'rgba(0,0,0,0.6)'; x.shadowBlur = 4; x.shadowOffsetY = 1.5;
+    x.fillStyle = gsOk ? '#3ee075' : '#f4f4f0';
+    if (gsOk) x.fillRect(C - 80, C - gdots * CDI_DOT - 1.7, 160, 3.4);
+    x.fillStyle = '#f4f4f0';
+    if (ok) x.fillRect(C + dots * CDI_DOT - 2, C - 80, 4, 160);
+    x.restore();
+    x.fillStyle = '#f39a1e';
+    x.beginPath(); x.moveTo(C, C - 99); x.lineTo(C - 6, C - 118); x.lineTo(C + 6, C - 118); x.closePath(); x.fill();
+    x.beginPath(); x.moveTo(C, C + 102); x.lineTo(C - 4, C + 116); x.lineTo(C + 4, C + 116); x.closePath(); x.fill();
+    this.end();
+  }
+}
+
+// ADF Relative Bearing Receiver
+class AdfGauge extends Gauge {
+  constructor() {
+    super();
+    const x = this.fx; faceBase(x);
+    for (let d = 0; d < 360; d += 5) tick(x, d, d % 10 ? 104 : 96, 113, d % 10 ? 1.5 : 2.4);
+    for (let d = 0; d < 360; d += 30) label(x, d / 10, d, 80, 18);
+    text(x, 'ADF', C, C + 42, 11);
+  }
+  draw(nv) {
+    const a = nv ? nv.adf : null, ok = !!(a && a.valid);
+    const rel = ok ? a.rel : 90;
+    const key = Math.round(rel * 4) + (ok ? 0 : 5000);
+    if (key === this.last) return; this.last = key;
+    const x = this.begin();
+    if (!ok) drawFlag(x, C, C - 43, 38, 'OFF');
+    x.save(); x.translate(C, C); x.rotate(rel * D2R);
+    x.shadowColor = 'rgba(0,0,0,0.6)'; x.shadowBlur = 5; x.shadowOffsetY = 2;
+    x.fillStyle = '#f2c230';
+    x.beginPath(); x.moveTo(0, -100); x.lineTo(9, -80); x.lineTo(2.6, -80); x.lineTo(2.6, 92); x.lineTo(-2.6, 92); x.lineTo(-2.6, -80); x.lineTo(-9, -80); x.closePath(); x.fill();
+    x.restore();
+    hub(x); this.end();
+  }
+}
+
+// Twin Engine Sub-Gauges (Fuel L/R, Oil Temp/Press, EGT/Fuel Flow)
+class DualGauge extends Gauge {
+  constructor(title, left, right) {
+    super();
+    this.left = left; this.right = right;
+    const x = this.fx; faceBase(x);
+    for (const [side, d] of [[-1, left], [1, right]]) {
+      const a = (t) => (side < 0 ? 232 + t * 76 : 128 - t * 76);
+      if (d.green) arc(x, Math.min(a(d.green[0]), a(d.green[1])), Math.max(a(d.green[0]), a(d.green[1])), 106, 9, '#2fa35a');
+      if (d.red != null) tick(x, a(d.red), 92, 114, 5, '#e0362c');
+      for (let i = 0; i <= 4; i++) tick(x, a(i / 4), 94, 112, 3);
+      label(x, d.lo, a(0), 76, 18); label(x, d.hi, a(1), 76, 18);
+      text(x, d.name, C + side * 52, C + 4, 16, '#f4f4f0', 600);
+    }
+    text(x, title, C, C - 86, 14, '#cfcfca', 600);
+    if (left.unit) text(x, left.unit, C - 46, C + 88, 11);
+    if (right.unit) text(x, right.unit, C + 46, C + 88, 11);
+  }
+  draw(l, r) {
+    const tl = clamp((l - this.left.min) / Math.max(1e-6, this.left.max - this.left.min), 0, 1);
+    const tr = clamp((r - this.right.min) / Math.max(1e-6, this.right.max - this.right.min), 0, 1);
+    const key = Math.round(tl * 400) * 1000 + Math.round(tr * 400);
+    if (key === this.last) return; this.last = key;
+    const x = this.begin();
+    needle(x, 232 + tl * 76, 98, -22, 4.5);
+    needle(x, 128 - tr * 76, 98, -22, 4.5);
+    this.end();
+  }
+}
+
+// Floating Glareshield Whiskey Compass
+class WhiskeyCompass {
+  constructor() {
+    this.canvas = document.createElement('canvas'); this.canvas.width = 256 * HI; this.canvas.height = 96 * HI;
+    this.x = this.canvas.getContext('2d'); this.x.scale(HI, HI);
+    this.tex = new THREE.CanvasTexture(this.canvas); this.tex.colorSpace = THREE.SRGBColorSpace; this.tex.anisotropy = 16;
+    this.last = null;
+  }
+  draw(heading) {
+    const hd = ((heading * R2D) % 360 + 360) % 360;
+    if (this.last !== null && Math.abs(hd - this.last) < 0.2) return; this.last = hd;
+    const x = this.x, W = 256, H = 96, px = 3.4;
+    x.fillStyle = '#0a0a0b'; x.fillRect(0, 0, W, H);
+    x.fillStyle = '#f4f4f0'; x.strokeStyle = '#f4f4f0'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    const names = { 0: 'N', 90: 'E', 180: 'S', 270: 'W' };
+    for (let d = Math.floor((hd - 45) / 5) * 5; d <= hd + 45; d += 5) {
+      const dd = ((d % 360) + 360) % 360, sx = W / 2 - (d - hd) * px;
+      x.lineWidth = dd % 10 ? 1.5 : 2.5;
+      x.beginPath(); x.moveTo(sx, H - 8); x.lineTo(sx, H - (dd % 10 ? 22 : 30)); x.stroke();
+      if (dd % 30 === 0) { x.font = `600 ${names[dd] ? 28 : 24}px ${FONT}`; x.fillText(names[dd] || dd / 10, sx, 32); }
+    }
+    x.strokeStyle = '#f39a1e'; x.lineWidth = 3; x.beginPath(); x.moveTo(W / 2, 0); x.lineTo(W / 2, H); x.stroke();
+    this.tex.needsUpdate = true;
+  }
+}
+
+// 5-Light Master Warning / Annunciator Strip
+class Annunciator {
+  constructor(jet = false) {
+    this.jet = jet;
+    this.canvas = document.createElement('canvas'); this.canvas.width = 512; this.canvas.height = 48;
+    this.x = this.canvas.getContext('2d');
+    this.tex = new THREE.CanvasTexture(this.canvas); this.tex.colorSpace = THREE.SRGBColorSpace; this.tex.anisotropy = 8;
+    this.last = '';
+  }
+  draw(ind, pitotIce = false) {
+    const items = this.jet
+      ? [
+          ['GEN', ind && ind.lowVolts, '#e0362c'],
+          ['HYD/GYRO', ind && ind.lowVac, '#f0a23a'],
+          ['OIL PRESS', ind && ind.lowOil, '#e0362c'],
+          ['BINGO FUEL', ind && (ind.fuelL + ind.fuelR) < 450, '#f0a23a'],
+          ['PITOT ICE', pitotIce, '#f0a23a'],
+        ]
+      : [
+          ['VOLTS', ind && ind.lowVolts, '#e0362c'],
+          ['VAC', ind && ind.lowVac, '#f0a23a'],
+          ['OIL PRESS', ind && ind.lowOil, '#e0362c'],
+          ['LOW FUEL', ind && (ind.fuelL < 9 || ind.fuelR < 9) && ind.avionics !== false, '#f0a23a'],
+          ['PITOT/TURN', pitotIce || (ind && ind.tcFlag), '#f0a23a'],
+        ];
+    const key = items.map((i) => (i[1] ? 1 : 0)).join('');
+    if (key === this.last) return; this.last = key;
+    const x = this.x; x.fillStyle = '#101112'; x.fillRect(0, 0, 512, 48);
+    x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = `700 17px ${FONT}`;
+    items.forEach(([name, on, col], i) => {
+      const px = 8 + i * 100;
+      x.fillStyle = on ? col : '#1c1d1f'; x.fillRect(px, 6, 94, 36);
+      x.fillStyle = on ? '#0a0a0b' : '#32343a'; x.fillText(name, px + 47, 25);
+    });
+    this.tex.needsUpdate = true;
+  }
+}
+
+// Live Electrical & Ice-Protection Switch Strip
+class SwitchStrip {
+  constructor() {
+    this.canvas = document.createElement('canvas'); this.canvas.width = 512; this.canvas.height = 96;
+    this.x = this.canvas.getContext('2d');
+    this.tex = new THREE.CanvasTexture(this.canvas); this.tex.colorSpace = THREE.SRGBColorSpace; this.tex.anisotropy = 8;
+    this.last = '';
+    this.draw({});
+  }
+  draw(sw = {}) {
+    const states = [
+      ['MASTER', sw.master !== false, '#b3261e'],
+      ['AVN', sw.avionics !== false, '#e8e6de'],
+      ['BCN', sw.lights !== false, '#e8e6de'],
+      ['LAND', sw.lights !== false, '#e8e6de'],
+      ['NAV', sw.lights !== false, '#e8e6de'],
+      ['STROBE', sw.lights !== false, '#e8e6de'],
+      ['PITOT (8)', !!sw.pitotHeat, '#f0a23a'],
+      ['CARB (-)', !!sw.carbHeat, '#f0a23a'],
+      ['TANK: ' + String(sw.tank || 'both').toUpperCase().slice(0, 4), true, '#4ec775'],
+    ];
+    const key = states.map((s) => `${s[0]}:${s[1] ? 1 : 0}`).join('|');
+    if (key === this.last) return; this.last = key;
+    const x = this.x;
+    x.fillStyle = '#222325'; x.fillRect(0, 0, 512, 96);
+    states.forEach(([n, on, col], i) => {
+      const px = 31 + i * 56;
+      x.fillStyle = on ? col : '#525458';
+      x.fillRect(px - 10, on ? 18 : 26, 20, 34);
+      x.fillStyle = 'rgba(0,0,0,0.32)';
+      x.fillRect(px - 10, on ? 36 : 26, 20, 16);
+      text(x, n, px, 76, 9, on ? '#e4e4de' : '#8d8f94', 600);
+    });
+    this.tex.needsUpdate = true;
+  }
+}
+
+// Bendix/King-style Avionics Stack: GPS Moving Map (Runways + Multiplayer Traffic + XC Legs) + NAV1/OBS/DME + ADF/XPDR + Autopilot
+class RadioStack {
+  constructor() {
+    this.canvas = document.createElement('canvas'); this.canvas.width = 320 * HI; this.canvas.height = 448 * HI;
+    this.x = this.canvas.getContext('2d'); this.x.scale(HI, HI);
+    this.tex = new THREE.CanvasTexture(this.canvas); this.tex.colorSpace = THREE.SRGBColorSpace; this.tex.anisotropy = 16;
+    this.t = 0;
+  }
+  draw(dt, d) {
+    this.t -= dt; if (this.t > 0) return; this.t = 0.16;
+    const x = this.x, W = 320;
+    const metric = (d.units || 'metric') !== 'imperial';
+    x.fillStyle = '#17181a'; x.fillRect(0, 0, W, 448);
+    const box = (y, h) => { x.fillStyle = '#060707'; x.fillRect(10, y, W - 20, h); x.strokeStyle = '#2c2d30'; x.lineWidth = 2; x.strokeRect(10, y, W - 20, h); };
+    const lcd = '#f0a23a', grn = '#7fe08a', dim = '#3d4a3f';
+    const nv = d.nav || null, n1 = nv ? nv.nav1 : null, adf = nv ? nv.adf : null;
+    const gp = nv && nv.gps && nv.gps.valid ? nv.gps : null;
+    x.textBaseline = 'middle';
+
+    // 1. Top GPS Moving Map (Runways, Direct-To leg, XC Task, and Multiplayer/FLARM traffic)
+    box(10, 232);
+    x.save(); x.beginPath(); x.rect(12, 12, W - 24, 228); x.clip();
+    x.translate(W / 2, 150);
+    const cs = Math.cos(d.heading || 0), sn = Math.sin(d.heading || 0);
+    const sc = 110 / Math.max(3000, d.range || 6000);
+    const toMap = (de, dn) => [(de * cs - dn * sn) * sc, -(de * sn + dn * cs) * sc];
+    x.strokeStyle = '#2c5872'; x.lineWidth = 1;
+    for (let r = 1; r <= 2; r++) { x.beginPath(); x.arc(0, 0, r * 55, 0, 7); x.stroke(); }
+    if (d.runways) {
+      x.strokeStyle = '#e9e9e2'; x.lineWidth = 3.2;
+      for (const rw of d.runways) {
+        const [x0, y0] = toMap(rw.e0 - d.e, rw.n0 - d.n);
+        const [x1, y1] = toMap(rw.e1 - d.e, rw.n1 - d.n);
+        x.beginPath(); x.moveTo(x0, y0); x.lineTo(x1, y1); x.stroke();
+      }
+    }
+    if (gp) {
+      const [gx, gy] = toMap(gp.e - d.e, gp.n - d.n);
+      x.strokeStyle = '#e04bd0'; x.lineWidth = 2.2;
+      x.beginPath(); x.moveTo(0, 0); x.lineTo(gx, gy); x.stroke();
+    }
+    if (d.xcTask && d.xcTask.enabled && d.xcTask.waypoints.length) {
+      x.strokeStyle = 'rgba(245, 184, 46, 0.72)'; x.lineWidth = 1.8;
+      x.beginPath(); x.moveTo(0, 0);
+      for (let i = d.xcTask.activeIdx; i < d.xcTask.waypoints.length; i++) {
+        const [wx, wy] = toMap(d.xcTask.waypoints[i].e - d.e, d.xcTask.waypoints[i].n - d.n);
+        x.lineTo(wx, wy);
+      }
+      x.stroke();
+    }
+    if (d.traffic) {
+      for (let i = 0; i < d.traffic.length; i++) {
+        const tr = d.traffic[i];
+        const [px, py] = toMap(tr.e - d.e, tr.n - d.n);
+        if (Math.abs(px) > 135 || Math.abs(py) > 105) continue;
+        x.fillStyle = tr.isPlayer ? '#ff7b47' : '#40d8ff';
+        x.beginPath(); x.arc(px, py, 3.2, 0, 7); x.fill();
+      }
+    }
+    x.fillStyle = grn; x.font = `600 13px ${FONT}`; x.textAlign = 'center';
+    const [nx, ny] = toMap(0, 124 / sc);
+    x.fillText('N', nx, ny);
+    x.restore();
+    x.fillStyle = '#fff'; x.beginPath(); x.moveTo(W / 2, 138); x.lineTo(W / 2 - 8, 160); x.lineTo(W / 2, 154); x.lineTo(W / 2 + 8, 160); x.closePath(); x.fill();
+    x.fillStyle = '#060707'; x.fillRect(12, 12, W - 24, 30);
+    x.font = `600 15px ${FONT}`; x.textAlign = 'left'; x.fillStyle = grn;
+    x.fillText(gp ? gp.ident : (d.ident || 'GPS'), 20, 28);
+    x.textAlign = 'right';
+    const brg = gp ? gp.bearing : (d.brg || 0);
+    const distDisp = metric
+      ? `${((gp ? gp.distNm * 1.852 : (d.distKm || 0))).toFixed(1)} KM`
+      : `${(gp ? gp.distNm : (d.dist || 0)).toFixed(1)} NM`;
+    x.fillText(`${deg3(brg)}°  ${distDisp}`, W - 20, 28);
+    x.fillStyle = '#060707'; x.fillRect(12, 214, W - 24, 26);
+    x.fillStyle = grn; x.textAlign = 'left';
+    x.fillText(metric ? `GS ${Math.round((d.gsMs || 0) * 3.6)} KMH` : `GS ${Math.round(d.gs || 0)} KT`, 20, 228);
+    x.textAlign = 'right';
+    x.fillText(`TRK ${deg3(d.trk || 0)}°`, W - 20, 228);
+
+    // 2. NAV1 / OBS / DME Receiver
+    box(252, 50);
+    x.font = `600 15px ${FONT}`;
+    x.fillStyle = lcd; x.textAlign = 'left'; x.fillText(`NAV1 ${n1 ? n1.mhz : '---.--'}`, 22, 267);
+    x.fillStyle = grn; x.fillText(n1 && n1.ident ? n1.ident : '', 130, 267);
+    x.fillStyle = n1 ? lcd : dim; x.textAlign = 'right'; x.fillText(n1 ? `OBS ${deg3(n1.obs)}°` : 'OBS ---°', W - 22, 267);
+    const dme = n1 && n1.dme;
+    x.fillStyle = dme ? lcd : dim; x.textAlign = 'left'; x.fillText(dme ? `DME ${n1.dmeNm.toFixed(1)} NM` : 'DME --.- NM', 22, 288);
+    x.textAlign = 'right';
+    x.fillText(dme ? `${Math.round(n1.dmeKt)} KT  ${n1.dmeMin === null ? '--' : Math.min(99, Math.round(n1.dmeMin))} MIN` : '--- KT  -- MIN', W - 22, 288);
+
+    // 3. ADF / OAT / Transponder
+    box(312, 50);
+    x.fillStyle = adf && adf.khz ? lcd : dim; x.textAlign = 'left'; x.fillText(adf && adf.khz ? `ADF ${Math.round(adf.khz)}` : 'ADF ---', 22, 327);
+    x.fillStyle = grn; x.fillText(adf && adf.ident ? adf.ident : '', 104, 327);
+    x.fillStyle = lcd; x.textAlign = 'right'; x.fillText(`OAT ${Math.round(d.oat ?? 15)}°C`, W - 22, 327);
+    x.textAlign = 'left'; x.fillText(`XPDR ${d.xpdr || '1200  ALT'}`, 22, 348);
+    if (d.autoLand) {
+      x.textAlign = 'right'; x.fillStyle = grn; x.fillText(`SYN ${d.autoLand}`, W - 22, 348);
+    }
+
+    // 4. Autopilot / QNH / Fuel Totalizer
+    box(372, 64);
+    const cp = d.ap && nv && nv.ap && nv.ap.mode !== 'off' ? nv.ap : null;
+    const apActive = !!(d.ap || d.autoFlight || d.autoLand);
+    x.textAlign = 'left';
+    x.fillStyle = apActive ? grn : dim;
+    x.fillText(d.autoLand ? 'AUTOLAND' : d.autoFlight ? 'AUTO' : d.ap ? 'AP' : 'AP OFF', 22, 392);
+    if (d.ap && !d.autoLand) {
+      x.fillText(`${cp ? cp.lat : 'HDG'} ${deg3(d.apHdg || 0)}°`, 82, 392);
+      x.fillText(cp && cp.vert === 'GS' ? 'GS 3.0°' : `ALT ${Math.round((d.apAlt || 0) / 10) * 10} FT`, 82, 418);
+      if (cp && cp.vert && cp.vert !== 'GS') { x.font = `600 12px ${FONT}`; x.fillStyle = lcd; x.fillText(cp.vert, 194, 418.5); x.font = `600 15px ${FONT}`; }
+    } else if (d.autoLand) {
+      x.fillText('SYN RUNWAY PATH', 22, 418);
+    }
+    x.textAlign = 'right'; x.fillStyle = lcd;
+    x.fillText(`QNH ${Math.round(d.qnh || 1013)}`, W - 22, 392);
+    const fuelStr = metric ? `${Math.round((d.fuelKg || 0) / 0.72)} L` : `${((d.fuelKg || 0) / 0.72 / 3.785).toFixed(0)} GAL`;
+    x.fillText(fuelStr, W - 22, 418);
+    this.tex.needsUpdate = true;
+  }
+}
+
+function makeTextureFlusher(canvasTexList) {
+  const flushedVersions = new Int32Array(canvasTexList.length).fill(-1);
+  return (renderer) => {
+    if (!renderer || !renderer.initTexture) return;
+    for (let i = 0; i < canvasTexList.length; i++) {
+      const tex = canvasTexList[i];
+      if (tex && tex.version > 0 && tex.version !== flushedVersions[i]) {
+        flushedVersions[i] = tex.version;
+        renderer.initTexture(tex);
+      }
+    }
+  };
+}
+
+// Build authentic per-aircraft 3D flight controls (yoke, panelstick, sidestick, or floor stick)
+function addAuthenticControls(interior, def, PZ, panelMat, plastic, steel, seatXs) {
+  const kind = (def && def.cockpit && def.cockpit.controls) || 'yoke';
+  const controls = [];
+  const shadows = (o) => o.traverse((m) => { if (m.isMesh) m.castShadow = true; });
+  const stations = kind === 'stick' && seatXs.length === 1 ? seatXs : seatXs;
+  for (const sx of stations) {
+    if (kind === 'yoke' || kind === 'panelstick') {
+      const y = new THREE.Group();
+      y.position.set(sx, kind === 'yoke' ? 0.105 : 0.085, PZ);
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.34, 12), steel);
+      shaft.rotation.x = Math.PI / 2; shaft.position.z = 0.10;
+      const wheel = new THREE.Group(); wheel.position.z = 0.27;
+      if (kind === 'yoke') {
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.03, 0.03), plastic);
+        const gl = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.12, 0.034), plastic); gl.position.set(-0.125, 0.045, 0.006);
+        const gr = gl.clone(); gr.position.x = 0.125;
+        const centre = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.05, 0.035), plastic);
+        wheel.add(bar, gl, gr, centre);
+      } else {
+        // Robin DR400 panel-mounted stick
+        const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.015, 0.115, 12), plastic);
+        grip.position.set(0, 0.052, 0.0); grip.rotation.x = -0.25;
+        const knuckle = new THREE.Mesh(new THREE.SphereGeometry(0.02, 12, 8), plastic);
+        wheel.add(grip, knuckle);
+      }
+      y.add(shaft, wheel); shadows(y); interior.add(y);
+      const roll = kind === 'yoke' ? 1.05 : 0.62;
+      controls.push((c) => { wheel.rotation.z = -c.roll * roll; y.position.z = PZ + c.pitch * 0.075; });
+    } else if (kind === 'stick') {
+      const p = new THREE.Group(); p.position.set(sx, -0.38, -0.14);
+      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.016, 0.46, 12), steel); rod.position.y = 0.23;
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.017, 0.12, 12), plastic); grip.position.y = 0.50; grip.rotation.x = -0.12;
+      const boot = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 0.06, 16), plastic); boot.position.y = 0.03;
+      p.add(rod, grip, boot); shadows(p); interior.add(p);
+      controls.push((c) => { p.rotation.set(c.pitch * 0.28, 0, -c.roll * 0.26); });
+    } else {
+      // Side-stick (Cirrus SR22 outboard console, or right-hand fighter HOTAS console on centerline seat)
+      const side = sx === 0 ? 1 : Math.sign(sx);
+      const cx = sx === 0 ? 0.275 : sx + side * 0.27;
+      const consoleBox = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.07, 0.40), panelMat);
+      consoleBox.position.set(cx + side * 0.015, -0.03, -0.22); consoleBox.receiveShadow = true; interior.add(consoleBox);
+      const s = new THREE.Group(); s.position.set(cx, 0.02, -0.26);
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.07, 10), steel); stem.position.y = 0.02;
+      const grip = new THREE.Group(); grip.position.y = 0.06;
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.10, 0.045), plastic); handle.position.y = 0.04; handle.rotation.x = -0.2;
+      const hat = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.02, 0.05), new THREE.MeshStandardMaterial({ color: 0x3a3b3d, roughness: 0.5 })); hat.position.set(0, 0.095, -0.005);
+      grip.add(handle, hat); s.add(stem, grip); shadows(s); interior.add(s);
+      controls.push((c) => { s.position.z = -0.26 + c.pitch * 0.06; grip.rotation.z = -c.roll * 0.45; });
+    }
+  }
+  return controls;
+}
+
+// Build full General Aviation 12-Gauge Six-Pack + IFR Avionics Stack Cockpit
+function buildGACockpit(def) {
   const lim = def ? def.limits : undefined;
+  const redline = def && def.engine ? (def.engine.rpmMax || 2700) : 2700;
+  const hasPropGov = !!(def && def.prop && def.prop.governor);
+  const centerSeat = !!(def && (def.id === 'j3' || def.id === 'extra300' || (def.cockpit && def.cockpit.singleSeat)));
+  const pilotX = centerSeat ? 0 : -0.26;
+  const eye = new THREE.Vector3(pilotX, 0.66, 0.16);
+  const dx = pilotX - (-0.26); // shifts left-seat six-pack onto centerline for tandem J-3 / Extra 300L
+
+  const group = new THREE.Group();
+  const interior = new THREE.Group();
+  const canopyOverlay = new THREE.Group();
+  group.add(interior, canopyOverlay);
+
+  const panelMat = new THREE.MeshStandardMaterial({ color: 0x2b2c2e, roughness: 0.85 });
+  const blackMat = new THREE.MeshStandardMaterial({ color: 0x0e0e0f, roughness: 0.95 });
+  const plastic = new THREE.MeshStandardMaterial({ color: 0x1a1a1b, roughness: 0.48 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0xb9bbbe, roughness: 0.3, metalness: 0.8 });
+  const PZ = -0.50;
+  const boardW = centerSeat ? 0.86 : 1.16;
+
+  const board = new THREE.Mesh(new THREE.PlaneGeometry(boardW, 0.46), panelMat);
+  board.position.set(0, 0.25, PZ); board.receiveShadow = true;
+  interior.add(board);
+  const lower = new THREE.Mesh(new THREE.BoxGeometry(boardW, 0.20, 0.05), panelMat);
+  lower.position.set(0, -0.06, PZ - 0.01); lower.rotation.x = -0.2; lower.receiveShadow = true;
+  interior.add(lower);
+  const shield = new THREE.Mesh(new THREE.BoxGeometry(boardW + 0.04, 0.035, 0.56), blackMat);
+  shield.position.set(0, 0.49, PZ - 0.22); shield.receiveShadow = true; shield.castShadow = true;
+  interior.add(shield);
+  const lip = new THREE.Mesh(new THREE.BoxGeometry(boardW + 0.04, 0.05, 0.03), blackMat);
+  lip.position.set(0, 0.475, PZ + 0.055);
+  interior.add(lip);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(boardW, 3.0), new THREE.MeshStandardMaterial({ color: 0x2f2e2c, roughness: 1 }));
+  floor.rotation.x = -Math.PI / 2; floor.position.set(0, -0.40, 0.5); floor.receiveShadow = true;
+  interior.add(floor);
+  const seatXs = centerSeat ? [0] : [-0.26, 0.26];
+  for (const sx of seatXs) {
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.62, 0.09), new THREE.MeshStandardMaterial({ color: 0x3b3a37, roughness: 1 }));
+    seat.position.set(sx, 0.20, 0.42); seat.rotation.x = 0.16; seat.receiveShadow = true; seat.castShadow = true;
+    interior.add(seat);
+  }
+
+  const mats = [], canvasTexList = [];
+  const mount = (gauge, px, py, r) => {
+    const mat = new THREE.MeshStandardMaterial({ map: gauge.tex, emissive: 0xffffff, emissiveMap: gauge.tex, emissiveIntensity: 0, roughness: 0.35, transparent: true });
+    const m = new THREE.Mesh(new THREE.CircleGeometry(r, 48), mat);
+    m.position.set(px, py, PZ + 0.004);
+    const bezel = new THREE.Mesh(new THREE.RingGeometry(r * 0.985, r * 1.12, 48), plastic);
+    bezel.position.set(px, py, PZ + 0.006);
+    interior.add(m, bezel);
+    mats.push(mat);
+    canvasTexList.push(gauge.tex);
+    return gauge;
+  };
+
+  const tankGalMax = Math.max(10, Math.round(((def && def.mass && def.mass.fuelMax) || 150) / 2 / 0.72 / 3.785));
+  const isAero = def && def.id === 'extra300';
+  const sxOff = centerSeat ? -0.10 : 0; // slightly bias six-pack left on tandem panel to leave room for radio stack on right
+  const gX = (xBase) => xBase + dx + sxOff;
+
+  const g = {
+    asi:  mount(new GliderASI(lim, true, false), gX(-0.355), 0.385, 0.041),
+    att:  mount(new AttitudeHorizon(),           gX(-0.260), 0.385, 0.041),
+    alt:  mount(new GliderAlt(),                 gX(-0.165), 0.385, 0.041),
+    tc:   mount(new GliderSlipTurn(),            gX(-0.355), 0.288, 0.041),
+    hdg:  mount(new HeadingGyro(),               gX(-0.260), 0.288, 0.041),
+    vsi:  mount(new GliderVario(true, false),    gX(-0.165), 0.288, 0.041),
+    vor:  mount(new VorIls(),                    gX(-0.072), 0.385, 0.041),
+    tach: mount(new EngineTach(redline, false),  gX(-0.072), 0.288, 0.037),
+    adf:  isAero ? mount(new GliderGMeter(-10, 10), gX(-0.072), 0.190, 0.037) : mount(new AdfGauge(), gX(-0.072), 0.190, 0.037),
+    fuel: mount(new DualGauge('FUEL', { name: 'L', lo: 'E', hi: 'F', min: 0, max: tankGalMax, unit: 'GAL' }, { name: 'R', lo: 'E', hi: 'F', min: 0, max: tankGalMax, unit: 'GAL' }), gX(-0.455), 0.400, 0.030),
+    oil:  mount(new DualGauge('OIL', { name: 'T', lo: '100', hi: '245', min: 100, max: 245, green: [0, 1], red: 1, unit: '°F' }, { name: 'P', lo: '0', hi: '115', min: 0, max: 115, green: [0.43, 0.78], red: 1, unit: 'PSI' }), gX(-0.455), 0.330, 0.030),
+    egt:  mount(new DualGauge('', { name: 'EGT', lo: '', hi: '', min: 550, max: 820, unit: '°C' }, { name: 'FF', lo: '0', hi: '22', min: 0, max: 22, unit: 'GPH' }), gX(-0.455), 0.260, 0.030),
+  };
+  if (isAero) g.g = g.adf;
+
+  const stack = new RadioStack();
+  canvasTexList.push(stack.tex);
+  const stackMat = new THREE.MeshStandardMaterial({ map: stack.tex, emissive: 0xffffff, emissiveMap: stack.tex, emissiveIntensity: 0.55, roughness: 0.4 });
+  const stackMesh = new THREE.Mesh(new THREE.PlaneGeometry(centerSeat ? 0.175 : 0.20, centerSeat ? 0.25 : 0.28), stackMat);
+  stackMesh.position.set(centerSeat ? 0.295 : 0.105, 0.325, PZ + 0.004);
+  interior.add(stackMesh);
+
+  const swStrip = new SwitchStrip();
+  canvasTexList.push(swStrip.tex);
+  const swMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.064), new THREE.MeshStandardMaterial({ map: swStrip.tex, roughness: 0.7 }));
+  swMesh.position.set(gX(-0.30), 0.185, PZ + 0.004);
+  interior.add(swMesh);
+
+  const controls = addAuthenticControls(interior, def, PZ, panelMat, plastic, steel, seatXs);
+
+  // Vernier Engine Controls: Black Throttle, optional Blue Constant-Speed Prop RPM, Red Mixture
+  const makeVernierKnob = (color, px) => {
+    const k = new THREE.Group(); k.position.set(px, 0.075, PZ);
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.16, 8), steel);
+    rod.rotation.x = Math.PI / 2; rod.position.z = -0.03;
+    const head = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.019, 0.028, 16), new THREE.MeshStandardMaterial({ color, roughness: 0.42 }));
+    head.rotation.x = Math.PI / 2; head.position.z = 0.06;
+    k.add(rod, head); interior.add(k);
+    return k;
+  };
+  const baseV = centerSeat ? 0.14 : 0.015;
+  const throttle = makeVernierKnob(0x141518, baseV);
+  const propKnob = hasPropGov ? makeVernierKnob(0x1f6fd6, baseV + 0.055) : null;
+  const mixture  = makeVernierKnob(0xb8251e, baseV + (hasPropGov ? 0.11 : 0.065));
+
+  const flapX = centerSeat ? 0.30 : 0.175;
+  const flapSlot = new THREE.Mesh(new THREE.PlaneGeometry(0.02, 0.10), blackMat);
+  flapSlot.position.set(flapX, 0.10, PZ + 0.004); interior.add(flapSlot);
+  const flapLever = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.012, 0.05), new THREE.MeshStandardMaterial({ color: 0xe8e6de, roughness: 0.5 }));
+  flapLever.position.set(flapX, 0.14, PZ + 0.03); interior.add(flapLever);
+
+  const compass = new WhiskeyCompass(), annun = new Annunciator(false);
+  canvasTexList.push(compass.tex, annun.tex);
+  const compassMat = new THREE.MeshStandardMaterial({ map: compass.tex, emissive: 0xffffff, emissiveMap: compass.tex, emissiveIntensity: 0.02, roughness: 0.3 });
+  const compassMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.085, 0.032), compassMat);
+  compassMesh.position.set(centerSeat ? 0 : -0.02, 0.535, PZ + 0.03);
+  const compassCase = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.046, 0.06), plastic);
+  compassCase.position.set(centerSeat ? 0 : -0.02, 0.535, PZ - 0.002);
+  const annunMat = new THREE.MeshStandardMaterial({ map: annun.tex, emissive: 0xffffff, emissiveMap: annun.tex, emissiveIntensity: 0.5, roughness: 0.5 });
+  const annunMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.19, 0.0178), annunMat);
+  annunMesh.position.set(gX(-0.26), 0.2295, PZ + 0.004);
+  interior.add(compassCase, compassMesh, annunMesh);
+  mats.push(compassMat);
+
+  const flushTextures = makeTextureFlusher(canvasTexList);
+  let phase = 0;
+
+  return {
+    group, interior, canopyOverlay, eye, gauges: g,
+    flushTextures,
+    triggerTowPull() {},
+    setCanopyOnly(only) { interior.visible = !only; canopyOverlay.visible = true; },
+    update(dt, fm, d, night, exposure = 1) {
+      if (!interior.visible) return;
+      const o = fm.out, c = fm.ctl;
+      const ind = d.ind || o;
+      const units = d.units || 'metric';
+      const fuelMax = (fm.def.mass && fm.def.mass.fuelMax) || 120;
+
+      phase ^= 1;
+      g.att.draw(ind);
+      if (phase) {
+        g.asi.draw(ind.ias, 0, units, 0);
+        g.alt.draw(ind.altInd, fm.kollsman, units);
+        g.hdg.draw(ind, (d.ap || d.autoFlight) && d.apHdg != null ? d.apHdg * D2R : null);
+        g.tach.draw(o.rpm, fm.fuel / fuelMax, 0);
+        g.vor.draw(d.nav);
+        compass.draw(d.ind ? d.ind.compass : o.heading);
+      } else {
+        g.tc.draw(ind.slip, ind.turnRate);
+        g.vsi.draw(ind.vsInd, 0, 0, units);
+        if (isAero) g.adf.draw(o.gLoad);
+        else g.adf.draw(d.nav);
+        annun.draw(d.ind, !!(d.pitotIce));
+        swStrip.draw(d.switches || {});
+        const kgToGal = 1 / 0.72 / 3.785;
+        if (d.ind) g.fuel.draw(d.ind.fuelL * kgToGal, d.ind.fuelR * kgToGal);
+        else g.fuel.draw(fm.fuel * kgToGal / 2, fm.fuel * kgToGal / 2);
+        g.oil.draw((o.oilT ?? 85) * 9 / 5 + 32, d.ind ? d.ind.oilP : (o.oilP ?? 70));
+        g.egt.draw(o.egt ?? 680, (o.fuelFlow || 0) * 3600 / 0.72 / 3.785);
+      }
+      stack.draw(dt, d);
+
+      const glow = 0.02 + (0.42 * night) / exposure;
+      for (const m of mats) m.emissiveIntensity = glow;
+      stackMat.emissiveIntensity = Math.min(0.54, 0.78 / exposure);
+      for (const f of controls) f(c);
+      throttle.position.z = PZ + 0.10 - clamp(c.throttle ?? 0, 0, 1) * 0.10;
+      if (propKnob) propKnob.position.z = PZ + 0.10 - clamp(c.prop ?? 1, 0, 1) * 0.10;
+      mixture.position.z = PZ + 0.10 - clamp(c.mixture ?? 1, 0, 1) * 0.10;
+      flapLever.position.y = 0.14 - (o.flapPos || 0) * 0.08;
+    },
+  };
+}
+
+// Build Tactical Supersonic Fighter Jet IFR + MFD Cockpit (F-15, F-16, F-22, F/A-18, Rafale)
+function buildJetCockpit(def) {
+  const lim = def ? def.limits : undefined;
+  const eye = new THREE.Vector3(0, 0.64, 0.16);
+  const group = new THREE.Group();
+  const interior = new THREE.Group();
+  const canopyOverlay = new THREE.Group();
+  group.add(interior, canopyOverlay);
+
+  const panelMat = new THREE.MeshStandardMaterial({ color: 0x1d2024, roughness: 0.86 });
+  const blackMat = new THREE.MeshStandardMaterial({ color: 0x0c0d10, roughness: 0.94 });
+  const plastic = new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.45 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0xb9bcc2, roughness: 0.32, metalness: 0.8 });
+  const PZ = -0.47;
+
+  // Contoured glare-shielded fighter main instrument panel (fits cleanly inside narrow bubble canopies)
+  const faceShape = new THREE.Shape();
+  faceShape.moveTo(-0.31, 0.11);
+  faceShape.lineTo(-0.33, 0.36);
+  faceShape.quadraticCurveTo(-0.30, 0.465, 0, 0.475);
+  faceShape.quadraticCurveTo(0.30, 0.465, 0.33, 0.36);
+  faceShape.lineTo(0.31, 0.11);
+  faceShape.closePath();
+  const panelGeo = new THREE.ExtrudeGeometry(faceShape, { depth: 0.22, bevelEnabled: true, bevelThickness: 0.014, bevelSize: 0.012, bevelSegments: 4 });
+  panelGeo.translate(0, 0, PZ - 0.22);
+  const binnacle = new THREE.Mesh(panelGeo, panelMat);
+  binnacle.castShadow = binnacle.receiveShadow = true;
+  interior.add(binnacle);
+
+  for (const sd of [-1, 1]) {
+    const sill = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 1.55), blackMat);
+    sill.position.set(sd * 0.33, 0.15, -0.05);
+    interior.add(sill);
+  }
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(0.66, 1.8), blackMat);
+  floor.rotation.x = -Math.PI / 2; floor.position.set(0, -0.38, -0.05);
+  interior.add(floor);
+  const ejectionSeat = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.72, 0.09), panelMat);
+  ejectionSeat.position.set(0, 0.22, 0.45); ejectionSeat.rotation.x = 0.22;
+  interior.add(ejectionSeat);
+
+  const mats = [], canvasTexList = [];
+  const mount = (gauge, px, py, r) => {
+    const mat = new THREE.MeshStandardMaterial({ map: gauge.tex, emissive: 0xffffff, emissiveMap: gauge.tex, emissiveIntensity: 0, roughness: 0.32, transparent: true });
+    const m = new THREE.Mesh(new THREE.CircleGeometry(r, 48), mat);
+    m.position.set(px, py, PZ + 0.016);
+    const bezel = new THREE.Mesh(new THREE.RingGeometry(r * 0.985, r * 1.11, 48), plastic);
+    bezel.position.set(px, py, PZ + 0.018);
+    interior.add(m, bezel);
+    mats.push(mat);
+    canvasTexList.push(gauge.tex);
+    return gauge;
+  };
+
+  const g = {
+    asi:  mount(new GliderASI(lim, true, true),  -0.215, 0.382, 0.041),
+    att:  mount(new AttitudeHorizon(),            0.000, 0.395, 0.045),
+    alt:  mount(new GliderAlt(),                  0.215, 0.382, 0.041),
+    vor:  mount(new VorIls(),                    -0.225, 0.280, 0.039),
+    vsi:  mount(new GliderVario(true, true),      0.225, 0.280, 0.039),
+    hdg:  mount(new HeadingGyro(),               -0.220, 0.182, 0.036),
+    tach: mount(new EngineTach(108, true),        0.220, 0.182, 0.036),
+    g:    mount(new GliderGMeter(-3, 9),          0.105, 0.392, 0.029),
+    slip: mount(new GliderSlipTurn(),            -0.105, 0.392, 0.029),
+  };
+
+  // Center Tactical Color MFD (Radar + Coupled ILS + Mach/AB/G/Fuel)
+  const mfd = new XCComputer();
+  canvasTexList.push(mfd.tex);
+  const mfdMat = new THREE.MeshStandardMaterial({ map: mfd.tex, emissive: 0xffffff, emissiveMap: mfd.tex, emissiveIntensity: 0.58, roughness: 0.32 });
+  const mfdMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.165, 0.124), mfdMat);
+  mfdMesh.position.set(0, 0.255, PZ + 0.017);
+  const mfdFrame = new THREE.Mesh(new THREE.BoxGeometry(0.176, 0.135, 0.008), plastic);
+  mfdFrame.position.set(0, 0.255, PZ + 0.012);
+  interior.add(mfdFrame, mfdMesh);
+
+  // Standby Whiskey Compass & Master Caution Annunciator
+  const compass = new WhiskeyCompass(), annun = new Annunciator(true);
+  canvasTexList.push(compass.tex, annun.tex);
+  const compassMat = new THREE.MeshStandardMaterial({ map: compass.tex, emissive: 0xffffff, emissiveMap: compass.tex, emissiveIntensity: 0.03, roughness: 0.3 });
+  const compassMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.072, 0.028), compassMat);
+  compassMesh.position.set(0, 0.502, PZ + 0.016);
+  const compassCase = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.038, 0.048), plastic);
+  compassCase.position.set(0, 0.502, PZ - 0.01);
+  const annunMat = new THREE.MeshStandardMaterial({ map: annun.tex, emissive: 0xffffff, emissiveMap: annun.tex, emissiveIntensity: 0.52, roughness: 0.5 });
+  const annunMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.185, 0.017), annunMat);
+  annunMesh.position.set(0, 0.168, PZ + 0.017);
+  interior.add(compassCase, compassMesh, annunMesh);
+  mats.push(compassMat);
+
+  // Authentic Fighter Stick: right-console sidestick (F-16, F-22, Rafale) or center stick (F-15, F/A-18)
+  const controls = addAuthenticControls(interior, def, PZ, panelMat, plastic, steel, [0]);
+
+  // Left-Console HOTAS Throttle Quadrant
+  const hotas = new THREE.Group();
+  hotas.position.set(-0.275, 0.04, -0.20);
+  const hotasRail = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.045, 0.34), panelMat);
+  hotasRail.position.set(-0.275, -0.01, -0.20);
+  interior.add(hotasRail);
+  const hotasArm = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.065, 0.032), steel);
+  const hotasGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.095, 14), plastic);
+  hotasGrip.rotation.z = Math.PI / 2; hotasGrip.position.set(0.024, 0.038, 0);
+  hotas.add(hotasArm, hotasGrip);
+  interior.add(hotas);
+
+  const flushTextures = makeTextureFlusher(canvasTexList);
+  let phase = 0;
+
+  return {
+    group, interior, canopyOverlay, eye, gauges: g,
+    flushTextures,
+    triggerTowPull() {},
+    setCanopyOnly(only) { interior.visible = !only; canopyOverlay.visible = true; },
+    update(dt, fm, d, night, exposure = 1) {
+      if (!interior.visible) return;
+      const o = fm.out, c = fm.ctl;
+      const ind = d.ind || o;
+      const units = d.units || 'metric';
+      const fuelMax = (fm.def.mass && fm.def.mass.fuelMax) || 3200;
+
+      phase ^= 1;
+      g.att.draw(ind);
+      if (phase) {
+        g.asi.draw(ind.ias, 0, units, o.mach || 0);
+        g.alt.draw(ind.altInd, fm.kollsman, units);
+        g.vor.draw(d.nav);
+        compass.draw(d.ind ? d.ind.compass : o.heading);
+      } else {
+        g.vsi.draw(ind.vsInd, 0, 0, units);
+        g.hdg.draw(ind, (d.ap || d.autoFlight) && d.apHdg != null ? d.apHdg * D2R : null);
+        g.tach.draw(o.rpm, fm.fuel / fuelMax, o.afterburner || 0);
+        g.g.draw(o.gLoad);
+        g.slip.draw(ind.slip, ind.turnRate);
+        annun.draw(d.ind, !!(d.pitotIce));
+      }
+      mfd.draw(dt, d);
+
+      const glow = 0.03 + (0.45 * night) / exposure;
+      for (const m of mats) m.emissiveIntensity = glow;
+      mfdMat.emissiveIntensity = Math.min(0.62, 0.82 / exposure);
+      for (const f of controls) f(c);
+      hotas.position.z = -0.09 - clamp(c.throttle || 0, 0, 1) * 0.21;
+    },
+  };
+}
+
+export function buildCockpit(def = null) {
   const powered = !!(def && def.engine);
   const isJet = !!(powered && def.engine.jet);
-  const useYoke = powered && def.cockpit && def.cockpit.controls === 'yoke';
-  const useSidestick = def && def.cockpit && def.cockpit.controls === 'sidestick';
+  if (isJet) return buildJetCockpit(def);
+  if (powered) return buildGACockpit(def);
+
+  const lim = def ? def.limits : undefined;
+  const useYoke = false;
+  const useSidestick = false;
   const group = new THREE.Group();
   const interior = new THREE.Group();    // hidden in Canopy-Only Home-Cockpit mode!
   const canopyOverlay = new THREE.Group(); // stays visible in BOTH 3D Cockpit & Canopy-Only modes (Yaw String!)
@@ -845,7 +1665,7 @@ export function buildCockpit(def = null) {
   let phase = 0, stringAng = 0, towPullAnim = 0;
 
   return {
-    group, interior, canopyOverlay, gauges: g,
+    group, interior, canopyOverlay, eye: EYE, gauges: g,
     // Pre-upload any dirty 2D CanvasTextures before FBO render passes start to prevent mid-pass Metal encoder flushes
     flushTextures(renderer) {
       if (!renderer || !renderer.initTexture) return;

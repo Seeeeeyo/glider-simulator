@@ -6,6 +6,7 @@
 //   node test/validate.mjs pa28       one aircraft by id
 //   node test/validate.mjs all        every aircraft, summary lines only
 //   node test/validate.mjs all --json machine-readable results (for the validation page)
+import { readFileSync } from 'node:fs';
 import { FlightModel, Autopilot, KT, FT, D2R, stillAir } from '../js/fdm.js';
 import { AIRCRAFT } from '../js/aircraft/index.js';
 
@@ -17,7 +18,7 @@ export function validate(def) {
   const row = (name, got, spec, unit) => { if (spec) rows.push({ name, got, want: spec[0], tol: spec[1], unit, ok: Math.abs(got - spec[0]) <= spec[1] }); };
   const check = (name, pass) => rows.push({ name, got: pass ? 1 : 0, want: 1, tol: 0, unit: '', ok: !!pass });
   const powered = !!def.engine, tail = !!def.gear.tailwheel;
-  const vs1 = (hb.vs1Kcas ? hb.vs1Kcas[0] : def.limits.vs1), cruiseK = hb.handlingKias || Math.round(vs1 * 1.9);
+  const vs1 = (hb.vs1Kias || hb.vs1Kcas)?.[0] ?? def.limits.vs1, cruiseK = hb.handlingKias || Math.round(vs1 * 1.9);
 
   const load = (fm) => { fm.fuel = def.mass.fuelMax; fm.payload = def.mass.max - def.mass.empty - def.mass.fuelMax; };
   const make = ({ alt = 300, ias, throttle = 0.7, flaps = 0 } = {}) => {
@@ -57,11 +58,11 @@ export function validate(def) {
     if (!powered) ap.engage('ias');
     run(fm, ap, 200, (t) => {
       if (!powered) { tgt -= 0.5 * DT; ap.ias = tgt * KT; }      // a glider bleeds speed with pitch, 1 kt every 2 s
-      if (t > 6 && fm.out.stalled > 0.3) { v = cas(fm); return false; }
+      if (t > 6 && fm.out.stalled > 0.3) { v = !flaps && hb.vs1Kias ? fm.out.ias / KT : cas(fm); return false; }
     });
     return v;
   };
-  row('Stall speed, flaps up', stallSpeed(0), hb.vs1Kcas, 'KCAS');
+  row('Stall speed, flaps up', stallSpeed(0), hb.vs1Kias || hb.vs1Kcas, hb.vs1Kias ? 'KIAS' : 'KCAS');
   if (hb.vs0Kcas) row('Stall speed, full flap', stallSpeed(1), hb.vs0Kcas, 'KCAS');
 
   if (powered) {
@@ -95,6 +96,7 @@ export function validate(def) {
   // ---- glide
   if (hb.glide) {
     const { fm, ap } = make({ alt: 1500, ias: hb.glide.kias, throttle: 0 });
+    if (!powered && def.gear.retractable) fm.ctl.gear = fm.gearPos = 0;
     ap.engage('ias'); ap.ias = hb.glide.kias * KT;
     fm.ctl.mixture = 0;
     run(fm, ap, 40);
@@ -139,7 +141,16 @@ export function validate(def) {
     for (let i = 0; i < 480; i++) { pin(); fm.step(DT); }
     const o = fm.out, m = o.mass, qS = 0.5 * o.rho * V * V * def.wing.area;
     const X = m * o.ax - o.thrust, Z = m * o.az;
-    return { CL: (-Z * Math.cos(a) + X * Math.sin(a)) / qS, CD: (-X * Math.cos(a) - Z * Math.sin(a)) / qS, wing: fm.wing };
+    // Wing-only induced drag from circulation and wake downwash. Whole-aircraft
+    // drag also includes section profile drag and tail trim drag.
+    let induced = 0, lift = 0;
+    const wing = fm.wing;
+    for (let i = 0; i < wing.n; i++) {
+      const circulation = o.rho * wing.gamma[i] * (wing.ey[i + 1] - wing.ey[i]);
+      lift += circulation * V;
+      induced += circulation * wing.wi[i];
+    }
+    return { inducedK: induced * qS / (lift * lift), CL: (-Z * Math.cos(a) + X * Math.sin(a)) / qS, CD: (-X * Math.cos(a) - Z * Math.sin(a)) / qS, wing: fm.wing };
   };
   {
     const AR = def.wing.span ** 2 / def.wing.area;
@@ -147,13 +158,12 @@ export function validate(def) {
     const k = (p7.CD - p2.CD) / (p7.CL * p7.CL - p2.CL * p2.CL);
     row('Lift-curve slope, whole aircraft', (p7.CL - p2.CL) / (5 * D2R), hb.clAlpha, '/rad');
     row('Span efficiency (Oswald e)', 1 / (Math.PI * AR * k), hb.oswald, '');
-    const hg = def.gear.rest + 0.4, g2 = tunnel({ alphaDeg: 1, agl: hg }), g7 = tunnel({ alphaDeg: 6, agl: hg });
-    const kg = (g7.CD - g2.CD) / (g7.CL * g7.CL - g2.CL * g2.CL);
+    const hg = def.gear.rest + 0.4, g7 = tunnel({ alphaDeg: 6, agl: hg });
     // height of the lifting line itself, averaged along the span: dihedral lifts most of a low wing well clear of its root
     const zMean = p7.wing.z.reduce((a, z) => a + z, 0) / p7.wing.z.length;
     const hOverB = Math.max(0.05, (hg - zMean) / def.wing.span);
     const sigma = (1 - 1.32 * hOverB) / (1.05 + 7.4 * hOverB);          // Wieselsberger's ground-effect factor
-    row('Drag due to lift near the runway, vs free air', kg / k, [1 - sigma, 0.15], 'x');
+    row('Drag due to lift near the runway, vs free air', g7.inducedK / p7.inducedK, [1 - sigma, 0.15], 'x');
     check('More lift at the same attitude in ground effect', g7.CL > p7.CL * 1.01);
     const G = p7.wing.gamma, N = G.length;
     row('Circulation at 70 % span, vs the root', G[Math.round(N * 0.85)] / G[N / 2], hb.loading || [0.71, 0.14], 'x');
@@ -260,10 +270,17 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1].endsWith(
   const list = arg === 'all' ? Object.values(AIRCRAFT) : arg.endsWith('.js') ? [(await import(new URL(arg, `file://${process.cwd()}/`))).default] : [AIRCRAFT[arg]];
   if (!list[0]) { console.error(`Unknown aircraft "${arg}". Known: ${Object.keys(AIRCRAFT).join(', ')}`); process.exit(1); }
   const pad = (s, n) => String(s).padEnd(n);
+  const baseline = JSON.parse(readFileSync(new URL('./fleet-baseline.json', import.meta.url), 'utf8'));
   const out = {};
   for (const def of list) {
     const rows = validate(def), bad = rows.filter((r) => !r.ok).length;
     out[def.id] = { name: def.name, source: def.handbook && def.handbook.source, rows };
+    for (const row of rows) {
+      if (!row.ok && (!Number.isFinite(row.got) || !baseline[def.id]?.includes(row.name))) {
+        console.error(`Regression: ${def.id} · ${row.name} (${row.got}, expected ${row.want} ± ${row.tol})`);
+        process.exitCode = 1;
+      }
+    }
     if (json) continue;
     if (arg === 'all') { console.log(`${bad ? ' MISS ' : '  ok  '}${pad(def.name, 26)}${rows.length - bad}/${rows.length}${bad ? '   ' + rows.filter((r) => !r.ok).map((r) => `${r.name}: ${r.got.toFixed(1)} vs ${r.want}`).join('; ') : ''}`); continue; }
     console.log(`\n${def.name}  (${def.handbook ? def.handbook.source : 'no handbook data'})\n` + pad('', 50) + pad('model', 10) + 'published');

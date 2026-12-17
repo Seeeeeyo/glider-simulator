@@ -70,6 +70,28 @@ row('OBS set to the inbound course, magnetic', nav.nav1.obs, 359, 'deg', 0);    
   yes('Steps aside for a real station on the same channel', moved.khz !== ils36.khz && inBand(moved.khz) && n2.nav1.khz === moved.khz);
 }
 
+// Direct-to and manual tuning survive a cross-country origin change.
+{
+  const receiver = new Nav();
+  receiver.setAirport(airport, runways, geo, '36');
+  receiver.setData(raw);
+  receiver.tuneNav(113000); receiver.setObs(91);
+  receiver.directTo({ ident: 'TGT', e: 142000, n: 3000 });
+  receiver.toggleSource();
+  at(receiver, 140000, 0, 1800);
+  const distance = receiver.out.gps.distNm;
+  const bearing = receiver.out.gps.bearingTrue;
+  const next = new Geo(geo.lat(0), geo.lon(140000));
+  receiver.recenter(next, runways.map(r => ({ ...r, e0: r.e0 - 140000, e1: r.e1 - 140000 })));
+  at(receiver, 0, 0, 1800);
+  row('Direct-to range survives recentering', receiver.out.gps.distNm, distance, 'NM', 1e-8);
+  row('Direct-to bearing survives recentering', receiver.out.gps.bearingTrue, bearing, 'deg', 1e-8);
+  yes('Navigation source, frequency and OBS survive recentering',
+    receiver.source === 'gps' && receiver.nav1.khz === 113000 && receiver.nav1.obs === 91);
+  receiver.tuneNav(0); receiver.tuneAdf(0); receiver.stepDirect();
+  row('New direct-to HOME still points to the departure airport', receiver.gps.target.e, -140000, 'm', 1e-6);
+}
+
 // ---------------------------------------------------------------- VOR
 section('VOR');
 nav.tuneNav(113000);

@@ -46,7 +46,8 @@ export class Input {
       rawAxes: [],
     };
     this._prevBtns = [false, false, false, false, false];
-    this.events = []; // rising-edge hardware switch events: 'towRelease' | 'gear' | 'aux'
+    this._gearDownAt = 0;
+    this.events = []; // hardware switch events: 'towRelease' | 'gear' | 'gearUp' | 'gearDown' | 'aux'
     this.trimHeld = false;
     this._trimCapture = null;
 
@@ -165,6 +166,13 @@ export class Input {
         c.spoiler += clamp(wantSb - c.spoiler, -1.8 * dt, 1.8 * dt);
       } else {
         c.spoiler = 0;
+        // Piston Mixture Vernier (; = lean, ' = rich) & Constant-Speed Prop RPM Governor (, = lower RPM, = = max RPM)
+        if (k.has('Quote')) c.mixture = clamp((c.mixture ?? 1) + 0.35 * dt, 0, 1);
+        if (k.has('Semicolon')) c.mixture = clamp((c.mixture ?? 1) - 0.35 * dt, 0, 1);
+        if (fm.def.prop && fm.def.prop.governor) {
+          if (k.has('Equal')) c.prop = clamp((c.prop ?? 1) + 0.40 * dt, 0, 1);
+          if (k.has('Comma')) c.prop = clamp((c.prop ?? 1) - 0.40 * dt, 0, 1);
+        }
       }
       if (c.throttle > 0.14) c.park = false;
     } else {
@@ -177,9 +185,10 @@ export class Input {
       c.spoiler = c.throttle;
     }
 
-    // Fine trim nudge keys
-    if (k.has('BracketRight') || k.has('KeyK')) c.trim = clamp(c.trim + 0.14 * dt, -1, 1);
-    if (k.has('BracketLeft') || k.has('KeyI')) c.trim = clamp(c.trim - 0.14 * dt, -1, 1);
+    // Fine trim nudge keys (Shift + [ / ] rotates VOR OBS course in main.js)
+    const shiftHeld = k.has('ShiftLeft') || k.has('ShiftRight');
+    if ((!shiftHeld && k.has('BracketRight')) || k.has('KeyK')) c.trim = clamp(c.trim + 0.14 * dt, -1, 1);
+    if ((!shiftHeld && k.has('BracketLeft')) || k.has('KeyI')) c.trim = clamp(c.trim - 0.14 * dt, -1, 1);
 
     // Progressive Wheel Brake: Pico Axis 4 (TPU bumper zone) or Button 1 or Space/Period
     const keyBrake = k.has('Period') || (k.has('Space') && o.onGround) ? 1 : 0;
@@ -240,18 +249,26 @@ export class Input {
 
     // Pico Axis 4 = progressive TPU wheel brake (-1 = off .. +1 = full squeeze); fallback to Button 1
     let wb = 0;
-    if (active.axes.length >= 5 && active.mapping !== 'standard') {
+    const hasBrakeAxis = active.mapping !== 'standard' && Number.isFinite(active.axes[4]);
+    if (hasBrakeAxis) {
       wb = clamp((active.axes[4] + 1) * 0.5, 0, 1);
       if (wb < 0.03) wb = 0;
     }
     const b = (idx) => !!(active.buttons[idx] && (active.buttons[idx].pressed || active.buttons[idx].value > 0.5));
     const btns = [b(0), b(1), b(2), b(3), b(4)];
-    if (btns[0] && wb < 0.35) wb = active.buttons[0].value || 1;
+    if (!hasBrakeAxis && btns[0]) wb = active.buttons[0].value || 1;
     st.wheelBrake = wb;
 
-    // Detect rising-edge switch presses (Button 3 = Tow Release, Button 4 = Gear/View, Button 5 = Aux)
+    // Detect switch edges (Button 3 = Tow Release, Button 4 = 2-pos Gear Lever or Tap, Button 5 = Aux)
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (btns[2] && !this._prevBtns[2]) this.events.push('towRelease');
-    if (btns[3] && !this._prevBtns[3]) this.events.push('gear');
+    if (btns[3] && !this._prevBtns[3]) {
+      this._gearDownAt = nowMs;
+      this.events.push('gear');
+    } else if (!btns[3] && this._prevBtns[3] && this._gearDownAt > 0 && (nowMs - this._gearDownAt) > 600) {
+      // Physical 2-position landing gear lever moved back forward to GEAR DOWN detent
+      this.events.push('gearDown');
+    }
     if (btns[4] && !this._prevBtns[4]) this.events.push('aux');
     for (let i = 0; i < 5; i++) {
       st.buttons[i] = btns[i];

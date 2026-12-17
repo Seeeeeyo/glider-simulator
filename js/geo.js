@@ -11,6 +11,9 @@ export class Geo {
   toLocal(lat, lon) {
     return { e: (lon - this.lon0) * RAD * R_EARTH * this.cos0, n: (lat - this.lat0) * RAD * R_EARTH };
   }
+  reproject(point, next) {
+    Object.assign(point, next.toLocal(this.lat(point.n), this.lon(point.e)));
+  }
   lat(n) { return this.lat0 + n / R_EARTH / RAD; }
   lon(e) { return this.lon0 + e / (R_EARTH * this.cos0) / RAD; }
   // global web-mercator coordinates in [0,1)

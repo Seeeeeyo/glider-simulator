@@ -2,10 +2,10 @@
 //
 // Span 15.00 m, wing area 10.16 sq m (AR 22.2), empty mass 252 kg, max mass 525 kg
 // (up to 180 kg jettisonable water ballast), retractable monowheel, no flaps.
-// Best glide 43:1 at 100 km/h, Vne 250 km/h (135 kt).
+// Best glide at 95 km/h (330 kg) or 120 km/h (525 kg), Vne 250 km/h (135 kt).
 export default {
   id: 'discus2', name: 'Schempp-Hirth Discus-2b', role: '15 m Standard Class · 43:1', power: '43:1 · 15 m',
-  polar: { vBestKmh: 100, ldMax: 43, minSink: 0.59, vMinSinkKmh: 80 },
+  polar: { refMass: 330, vBestKmh: 95, ldMax: 43, minSink: 0.58, vMinSinkKmh: 80 },
   hooks: { nose: [1.98, 0, 0.08], belly: [0.16, 0, 0.44] },
   mass: { empty: 252, max: 525, payload: 95, fuel: 0, fuelMax: 0, ballastMax: 180 },
   inertia: { Ixx: 1480, Iyy: 860, Izz: 2210 },
@@ -44,6 +44,8 @@ export default {
   limits: { vne: 135, vno: 100, vs0: 38, vs1: 40 },
   handbook: {
     source: 'Schempp-Hirth Discus-2b flight manual, 15 m Standard Class',
-    vs1Kcas: [40, 4], glide: { kias: 54, ratio: [43, 4] }, landing: { kias: 49, flarePitch: 3.2 },
+    // https://static1.squarespace.com/static/581f5f9129687f6b1d73b1e8/t/5913c8e86a49634ba558757c/1494468864447/Discus2FlightManual.pdf
+    // Flight manual §§5.2.2 and 5.3.2, clean, 525 kg. Stall table uses indicated airspeed.
+    vs1Kias: [43, 4], glide: { kias: 65, ratio: [43, 4] }, landing: { kias: 49, flarePitch: 3.2 },
   },
 };

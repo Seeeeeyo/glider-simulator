@@ -129,6 +129,7 @@ export class Nav {
   constructor() {
     this.raw = [];                 // every station in the file, as parsed
     this.geo = null; this.airport = null; this.runways = [];
+    this.home = { e: 0, n: 0 };
     this.stations = [];            // real stations near the airport, in the local frame
     this.ils = [];                 // one per runway end, the preferred end first
     this.navByKhz = new Map(); this.adfByKhz = new Map();
@@ -178,13 +179,27 @@ export class Nav {
   // prefer: the runway end to list and tune first (the departure end).
   setAirport(airport, runways, geo, prefer = null) {
     this.airport = airport; this.runways = runways || []; this.geo = geo; this.prefer = prefer;
-    this.pos.e = 0; this.pos.n = 0; this.pos.alt = airport.elev || 0;
+    this.home = Number.isFinite(airport.lat) && Number.isFinite(airport.lon)
+      ? geo.toLocal(airport.lat, airport.lon) : { e: 0, n: 0 };
+    this.pos.e = this.home.e; this.pos.n = this.home.n; this.pos.alt = airport.elev || 0;
     this.gps.target = null; this.gps.from = null; this.source = 'nav1';
     this._build();
     if (this.ils.length) this._tune(this.ils[0]); else { this.nav1.khz = 0; }
     this.adf.auto = true; this._autoAdf();
     this.epoch++;
   }
+  recenter(geo, runways) {
+    const tunedRunway = this.ils.find((s) => s.khz === this.nav1.khz)?.rwy;
+    for (const point of [this.home, this.pos, this.gps.target, this.gps.from]) {
+      if (point) this.geo.reproject(point, geo);
+    }
+    this.geo = geo;
+    this.runways = runways;
+    this._build();
+    const station = this.ils.find((s) => s.rwy === tunedRunway);
+    if (station) this.nav1.khz = station.khz;
+  }
+
   // Move one runway end to the front of the list (and tune it) without rebuilding.
   setPreferred(id) {
     this.prefer = id;
@@ -216,7 +231,7 @@ export class Nav {
     }
     this.stations = st;
     this._var.e = NaN;
-    this.localVar = this.variation(0, 0);
+    this.localVar = this.variation(this.home.e, this.home.n);
     this._buildIls();
     this.navByKhz = new Map(); this.adfByKhz = new Map();
     for (const s of [...this.ils, ...st]) {
@@ -231,7 +246,7 @@ export class Nav {
   _buildIls() {
     const id = this.airport ? this.airport.id || '' : '';
     const taken = new Set();
-    for (const s of this.stations) if (s.kind !== 'ndb' && Math.hypot(s.e, s.n) < 350e3) taken.add(s.khz);
+    for (const s of this.stations) if (s.kind !== 'ndb' && Math.hypot(s.e - this.home.e, s.n - this.home.n) < 350e3) taken.add(s.khz);
     const list = [];
     for (const r of this.runways) {
       const L = Math.hypot(r.e1 - r.e0, r.n1 - r.n0);
@@ -433,7 +448,7 @@ export class Nav {
   }
 
   // ---- tuning, all of it usable from the keyboard. Each returns a line for a toast.
-  _label(s) { return `${freqText(s.khz)} ${s.ident} · ${s.kind === 'ils' ? `ILS runway ${s.rwy}` : `${s.name} ${s.type}`}`; }
+  _label(s) { return `${freqText(s.khz)} ${s.ident} · ${s.kind === 'ils' ? `Simulated ILS runway ${s.rwy}` : `${s.name} ${s.type}`}`; }
   _tune(s) {
     this.nav1.khz = s.khz;
     if (s.kind === 'ils') this.setObs(this._ilsCourse(s));     // a reminder of the inbound course, as a pilot would set it
@@ -509,9 +524,9 @@ export class Nav {
     const opts = [];
     if (n1) opts.push(n1.kind === 'ils' ? { ident: `RW${n1.rwy}`, e: n1.thr.e, n: n1.thr.n } : n1);
     if (ad) opts.push(ad);
-    opts.push({ ident: this.airport ? this.airport.id : 'HOME', e: 0, n: 0 });
+    opts.push({ ident: this.airport ? this.airport.id : 'HOME', ...this.home });
     const cur = this.gps.target;
-    const i = cur ? opts.findIndex((t) => t.ident === cur.ident && t.e === cur.e && t.n === cur.n) : -1;
+    const i = cur ? opts.findIndex((t) => t.ident === cur.ident && Math.hypot(t.e - cur.e, t.n - cur.n) < 1) : -1;
     return this.directTo(i + 1 < opts.length ? opts[i + 1] : null);
   }
   // Switch the course indicator, and with it the autopilot's NAV mode, between NAV1 and the GPS leg.

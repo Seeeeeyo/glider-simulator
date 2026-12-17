@@ -685,10 +685,35 @@ export class GlideComputer {
     this._lastN = null; this._lastE = null;
   }
 
+  reproject(previous, next) {
+    for (const fix of this.trail) previous.reproject(fix, next);
+    if (this._lastN === null) return;
+    const last = { e: this._lastE, n: this._lastN };
+    previous.reproject(last, next);
+    this._lastE = last.e;
+    this._lastN = last.n;
+  }
+
+  // Height above destination after a clean glide at the indicated speed-to-fly.
+  arrivalHeight(fm, east, north, elevation, wind) {
+    const distance = Math.hypot(east, north);
+    const height = fm.out.alt - elevation;
+    if (!distance) return height;
+    const densityFactor = Math.sqrt(1.225 / fm.out.rho);
+    const tas = this.stf * densityFactor;
+    const along = (wind.e * east + wind.n * north) / distance;
+    const cross = (wind.e * north - wind.n * east) / distance;
+    if (Math.abs(cross) > tas) return null;
+    const groundSpeed = along + Math.sqrt(tas * tas - cross * cross);
+    if (groundSpeed <= 0) return null;
+    const sink = this.polarSink(fm.def, this.stf, fm.mass) * densityFactor;
+    return height - distance * sink / groundSpeed;
+  }
+
   // Approximate sailplane polar sink (positive m/s downward) at IAS (m/s) and load factor g
   polarSink(def, ias, mass, gLoad = 1) {
     const p = (def && def.polar) || { vBestKmh: 90, ldMax: 34, minSink: 0.65 };
-    const massRatio = Math.sqrt(clamp(mass / (def ? def.mass.max * 0.88 : 520), 0.75, 1.35));
+    const massRatio = Math.sqrt(mass / (p.refMass || (def ? def.mass.max * 0.88 : 520)));
     const vBest = (p.vBestKmh / 3.6) * massRatio;
     const sinkAtBest = vBest / p.ldMax;
     const v = Math.max(14, ias);
@@ -720,7 +745,8 @@ export class GlideComputer {
 
     // MacCready Speed-to-Fly: faster in sink and high MC, slower near lift
     const p = (fm.def && fm.def.polar) || { vBestKmh: 90, ldMax: 34 };
-    const vBest = p.vBestKmh / 3.6;
+    const refMass = p.refMass || fm.def.mass.max * 0.88;
+    const vBest = p.vBestKmh / 3.6 * Math.sqrt(fm.mass / refMass);
     const airMassSink = Math.max(-3, -this.netto);
     const mcFactor = Math.sqrt(clamp(1 + (this.mc + Math.max(0, airMassSink)) / (vBest / p.ldMax * 1.8), 0.72, 2.25));
     this.stf += Math.min(1, dt / 1.2) * (vBest * mcFactor - this.stf);

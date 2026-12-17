@@ -148,3 +148,4 @@ const pad = (s, n) => String(s).padEnd(n);
 let bad = 0;
 for (const r of rows) { if (!r.ok) bad++; console.log(`${r.ok ? '  ok  ' : ' MISS '}${pad(r.name, 76)}${typeof r.want === 'number' && r.unit !== '' && !isNaN(r.got) && r.want !== 1 ? pad(r.got.toFixed(1), 8) + pad(r.want, 6) : ''}${r.unit}`); }
 console.log(`\n${rows.length - bad}/${rows.length}\n`);
+process.exitCode = bad ? 1 : 0;

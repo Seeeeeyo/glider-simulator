@@ -237,12 +237,17 @@ const GLIDER_KEYS = [
 const GA_KEYS = [
   [null, '↑ ↓ ← →', 'Yoke / Stick (↓ Pull Up · ↑ Push Down · ← → Roll)'],
   [['KeyW', 'KeyS'], 'W  S', 'Throttle increase / decrease'],
+  [['Semicolon', 'Quote'], ';  \'', 'Mixture lean / rich (altitude leaning)'],
+  [['Comma', 'Equal'], ',  =', 'Constant-speed prop RPM − / +'],
   [['KeyA', 'KeyD'], 'A  D', 'Rudder pedals & nosewheel steering'],
   [['KeyF', 'KeyV'], 'F  V', 'Flaps down / up (detents)'],
   [['KeyI', 'KeyK'], 'I  K', 'Elevator trim nose down / up'],
   [null, 'Tab / Btn 2', 'Hold spring-trim'],
-  [null, '. / Space', 'Wheel toe brakes'],
+  [null, '. / Space / B', 'Toe brakes · B Parking brake'],
   [['KeyE'], 'E', 'Engine starter / magnetos'],
+  [['Digit8', 'Minus'], '8  -', 'Pitot heat (8) · Carb heat (-)'],
+  [['Digit9', 'Digit0'], '9  0', 'Sync gyro to compass (9) · Fuel tank (0)'],
+  [['Digit6', 'Digit7'], '6  7  Y  \\', 'NAV1 tune (6) · VLOC/GPS (7) · Center OBS (Y) · Couple APR (\\)'],
   [['KeyZ'], 'Z', 'Toggle hands-free Auto-Flight'],
   [['KeyN'], 'N', 'Auto-Land (ILS approach & full stop)'],
   [['KeyC'], '1 2 3 4 / C', 'Cockpit · Nose · Chase · Fly-By'],
@@ -269,6 +274,8 @@ const JET_KEYS = [
   [null, 'Tab / Btn 2', 'Hold spring-trim'],
   [null, '. / Space', 'Anti-skid wheel brakes'],
   [['KeyE'], 'E', 'Jet FADEC starter / fuel cutoff'],
+  [['Digit8', 'Digit9'], '8  9  0', 'Pitot heat (8) · Sync gyro (9) · Fuel feed (0)'],
+  [['Digit6', 'Digit7'], '6  7  Y  \\', 'TACAN/NAV1 (6) · VLOC/GPS (7) · Center OBS (Y) · Couple ILS (\\)'],
   [['KeyZ'], 'Z', 'Toggle hands-free Auto-Flight'],
   [['KeyN'], 'N', 'Auto-Land (ILS approach & full stop)'],
   [['KeyC'], '1 2 3 4 / C', 'Cockpit · HUD Nose · Chase · Supersonic Fly-By'],
@@ -1083,11 +1090,14 @@ function checkCrossCountryRecenter() {
   if (Math.hypot(fm.pos[0], fm.pos[1]) < 140000) return;
   const newLat = S.geo.lat(fm.pos[0]);
   const newLon = S.geo.lon(fm.pos[1]);
+  const previous = S.geo;
   S.geo = new Geo(newLat, newLon);
   googleTiles.resetLocationDatum(newLat, newLon);
   fm.pos[0] = 0; fm.pos[1] = 0;
-  glide.trail.length = 0;
+  glide.reproject(previous, S.geo);
+  xcTask.reproject(previous, S.geo);
   S.runways = layoutRunways(S.airport, S.geo);
+  nav.recenter(S.geo, S.runways);
   const w0 = S.weather.wind[0];
   S.dep = pickRunway(S.runways, w0.dir, w0.spd);
   if (S.scenery) S.scenery.dispose();
@@ -1169,8 +1179,8 @@ function setAircraft(id) {
   if (aircraft) { near.remove(aircraft.group); aircraft.dispose(); }
   aircraft = buildAircraft(def);
   cockpit = buildCockpit(def);
-  cockpit.group.position.copy(aircraft.eye).sub(EYE);
-  cabin.position.set(0, aircraft.eye.y - 0.14, aircraft.eye.z + 0.08);
+  cockpit.group.position.copy(aircraft.eye).sub(cockpit.eye || EYE);
+  cabin.position.set(aircraft.eye.x, aircraft.eye.y - 0.14, aircraft.eye.z + 0.08);
   aircraft.group.add(cockpit.group, cabin);
   near.add(aircraft.group);
   fm = new FlightModel(def, air);
@@ -1192,18 +1202,26 @@ function setAircraft(id) {
 function rigFor(def) {
   const t = new FlightModel(def, stillAir), a = new Autopilot(t);
   const powered = !!def.engine;
+  const isJet = !!(powered && def.engine.jet);
   const v = powered
-    ? ((def.handbook && def.handbook.handlingKias) ? def.handbook.handlingKias * KT : def.limits.vs1 * 1.9 * KT)
+    ? ((def.handbook && def.handbook.handlingKias) ? def.handbook.handlingKias * KT : def.limits.vs1 * 1.95 * KT)
     : ((def.polar && def.polar.vBestKmh) ? def.polar.vBestKmh / 3.6 : def.limits.vs1 * 1.9 * KT);
   t.fuel = powered ? (def.mass.fuel ?? (def.mass.fuelMax ? Math.round(def.mass.fuelMax * 0.75) : 60)) : 0;
-  t.reset({ alt: 1000, speed: v, pitch: 0.02, running: powered, throttle: powered ? 0.75 : 0 });
+  t.reset({ alt: 1000, speed: v, pitch: 0.025, running: powered, throttle: isJet ? 0.58 : (powered ? 0.62 : 0) });
   a.engage(powered ? 'alt' : 'ias');
-  if (!powered) a.ias = v;
-  for (let i = 0; i < 240 * 14; i++) { a.update(H); t.step(H); }
+  a.ias = v;
+  const maxThr = isJet ? 0.82 : 1.0;
+  for (let i = 0; i < 240 * 18; i++) {
+    if (powered) {
+      t.ctl.throttle = THREE.MathUtils.clamp(t.ctl.throttle + (isJet ? 0.008 : 0.012) * (v - t.out.ias) * H, 0.04, maxThr);
+    }
+    a.update(H);
+    t.step(H);
+  }
   return { roll: t.ctl.roll, yaw: t.ctl.yaw };
 }
 
-function trimTo(ias, vs, solveThrottle = false) {
+function trimTo(ias, vs, solveThrottle = true) {
   const start = [fm.pos[0], fm.pos[1], fm.pos[2]], hold = new Autopilot(fm), C = S.def.controls;
   const powered = !!(S.def && S.def.engine);
   const isJet = !!(powered && S.def.engine.jet);
@@ -1215,13 +1233,13 @@ function trimTo(ias, vs, solveThrottle = false) {
   } else {
     hold.engage('ias'); hold.ias = ias;
   }
-  const maxThr = isJet ? 0.80 : 1.0;
+  const maxThr = isJet ? 0.82 : 1.0;
   let thrI = fm.ctl.throttle;
-  for (let i = 0; i < 240 * 14; i++) {
+  for (let i = 0; i < 240 * 18; i++) {
     if (powered && solveThrottle && ias > 0) {
       const eSpd = ias - fm.out.ias;
-      thrI = THREE.MathUtils.clamp(thrI + (isJet ? 0.010 : 0.015) * eSpd * H, 0, maxThr);
-      fm.ctl.throttle = THREE.MathUtils.clamp(thrI + (isJet ? 0.028 : 0.038) * eSpd, 0, maxThr);
+      thrI = THREE.MathUtils.clamp(thrI + (isJet ? 0.006 : 0.008) * eSpd * H, 0.03, maxThr);
+      fm.ctl.throttle = THREE.MathUtils.clamp(thrI + (isJet ? 0.024 : 0.032) * eSpd, 0.03, maxThr);
     }
     hold.update(H);
     fm.step(H);
@@ -1230,7 +1248,8 @@ function trimTo(ias, vs, solveThrottle = false) {
   fm.ctl.trim = THREE.MathUtils.clamp(want, -1, 1);
   input.bias = (want - fm.ctl.trim) * C.trim / travel;
   fm.ctl.pitch = fm.ctl.roll = fm.ctl.yaw = 0;
-  if (!solveThrottle) fm.ctl.throttle = savedThrottle;
+  if (powered && solveThrottle && ias > 0) fm.ctl.throttle = thrI;
+  else if (!solveThrottle) fm.ctl.throttle = savedThrottle;
   fm.ctl.flaps = savedFlaps;
   fm.pos[0] = start[0]; fm.pos[1] = start[1]; fm.pos[2] = start[2];
   const wind = air.meanWind(-fm.pos[2]);
@@ -1249,7 +1268,7 @@ function place() {
   glide.reset();
   S.dumpingBallast = false;
   S.starterT = 0;
-  if (cockpit && cockpit.gauges.g) cockpit.gauges.g.resetPeaks();
+  if (cockpit && cockpit.gauges.g && cockpit.gauges.g.resetPeaks) cockpit.gauges.g.resetPeaks();
 
   const w0 = S.weather.wind[0];
   const dep = pickRunway(S.runways, w0.dir, w0.spd);
@@ -1382,8 +1401,9 @@ function place() {
     if (low.cover > 0.68 && alt > low.base - 90 && alt < low.top + 80 && low.base - 150 > gh + 280) alt = low.base - 150;
     fm.reset({ n: sn, e: se, alt, heading: dep.heading, speed: vCruise / Math.sqrt(air.atmosphere(alt).rho / 1.225), pitch: 0.02, running: powered, throttle: cruiseThr });
     if (def.gear && def.gear.retractable) { fm.ctl.gear = 0; fm.gearPos = 0; }
-    trimTo(vCruise, 0);
-    fm.ctl.throttle = cruiseThr; fm.ctl.spoiler = 0;
+    trimTo(vCruise, 0, powered);
+    if (!powered) fm.ctl.throttle = 0;
+    fm.ctl.spoiler = 0;
     if (S.startMode === 'demo' && S.mode === 'fly') setAutoFlight(true, false);
   }
 
@@ -1485,6 +1505,10 @@ function toggleBallastOrAux() {
     input.jetSpeedbrake = !input.jetSpeedbrake;
     sound.clunk(0.5);
     toast(input.jetSpeedbrake ? 'Speedbrake Deployed' : 'Speedbrake Retracted', input.jetSpeedbrake ? 'High-drag deceleration active' : 'Clean supersonic profile', 1.6);
+  } else if (S.def && S.def.engine) {
+    fm.ctl.park = !fm.ctl.park;
+    sound.clunk(0.45);
+    toast(fm.ctl.park ? 'Parking Brake Set' : 'Parking Brake Released', '', 1.4);
   } else if (S.def.mass && S.def.mass.ballastMax > 0 && fm.ballast > 0) {
     S.dumpingBallast = !S.dumpingBallast;
     toast(S.dumpingBallast ? 'Dumping Water Ballast' : 'Ballast Valves Closed', `${Math.round(fm.ballast)} kg remaining`, 1.8);
@@ -1879,7 +1903,51 @@ function handleKeys() {
       case 'KeyJ':
         toggleAirspaceMap();
         break;
-      case 'KeyY': if (!S.def.engine) releaseTow(); break;
+      case 'Digit6': {
+        const dir = (input.keys.has('ShiftLeft') || input.keys.has('ShiftRight')) ? -1 : 1;
+        toast('NAV 1', nav.stepNav(dir), 2.0);
+        break;
+      }
+      case 'Digit7': {
+        const shift = input.keys.has('ShiftLeft') || input.keys.has('ShiftRight');
+        toast(shift ? (nav.stepDirect() || 'GPS Direct') : (nav.toggleSource() || 'CDI Source'), '', 1.6);
+        break;
+      }
+      case 'Digit8':
+        systems.sw.pitotHeat = !systems.sw.pitotHeat;
+        sound.clunk(0.35);
+        toast(systems.sw.pitotHeat ? 'Pitot Heat ON' : 'Pitot Heat OFF', systems.sw.pitotHeat ? 'Anti-ice protection active' : '', 1.4);
+        break;
+      case 'Digit9':
+        systems.syncHeading();
+        toast('Directional Gyro Synced', 'Aligned to magnetic compass', 1.5);
+        break;
+      case 'Digit0':
+        if (S.def && S.def.engine) {
+          systems.sw.tank = { both: 'left', left: 'right', right: 'both' }[systems.sw.tank] || 'both';
+          sound.clunk(0.4);
+          toast(`Fuel Selector: ${systems.sw.tank.toUpperCase()}`, '', 1.4);
+        }
+        break;
+      case 'Backquote': {
+        const dir = (input.keys.has('ShiftLeft') || input.keys.has('ShiftRight')) ? -1 : 1;
+        toast('ADF', nav.stepAdf(dir), 2.0);
+        break;
+      }
+      case 'Backslash': {
+        const mode = nav.out && nav.out.cdi && nav.out.cdi.gsValid ? 'apr' : 'nav';
+        const msg = coupler.toggle(mode);
+        toast(msg || 'Autopilot Coupler', ap.on ? 'Arrow keys adjust target altitude' : '', 2.0);
+        break;
+      }
+      case 'KeyY':
+        if (!S.def.engine) {
+          releaseTow();
+        } else {
+          const r = nav.centreObs();
+          toast(r == null ? 'NAV1 No Signal' : `OBS Centered · ${String(Math.round(r) % 360).padStart(3, '0')}°`, '', 1.5);
+        }
+        break;
       case 'KeyE':
         if (S.def && S.def.engine) {
           const isJet = !!S.def.engine.jet;
@@ -1911,8 +1979,26 @@ function handleKeys() {
         else toast('Fly a few seconds first', 'IGC recorder logs 1 Hz fixes while flying', 2.0);
         break;
       case 'KeyU': setUnits(S.units === 'metric' ? 'imperial' : 'metric'); toast(`Units: ${S.units === 'metric' ? 'Metric (km/h · m)' : 'Imperial (kt · ft)'}`, '', 1.4); break;
-      case 'Minus': glide.mc = Math.max(0, Math.round((glide.mc - 0.5) * 10) / 10); toast(`MacCready ${glide.mc.toFixed(1)} m/s`, '', 1.4); break;
-      case 'Equal': glide.mc = Math.min(5, Math.round((glide.mc + 0.5) * 10) / 10); toast(`MacCready ${glide.mc.toFixed(1)} m/s`, '', 1.4); break;
+      case 'Minus':
+        if (S.def && S.def.engine) {
+          if (S.def.engine.carb) {
+            systems.sw.carbHeat = !systems.sw.carbHeat;
+            sound.clunk(0.4);
+            toast(systems.sw.carbHeat ? 'Carburetor Heat ON' : 'Carburetor Heat OFF', systems.sw.carbHeat ? 'Melting induction ice' : 'Cold ram air', 1.6);
+          } else {
+            toast('Fuel-Injected Engine', 'No carburetor ice risk — use 8 for Pitot Heat', 1.6);
+          }
+        } else {
+          glide.mc = Math.max(0, Math.round((glide.mc - 0.5) * 10) / 10);
+          toast(`MacCready ${glide.mc.toFixed(1)} m/s`, '', 1.4);
+        }
+        break;
+      case 'Equal':
+        if (!S.def || !S.def.engine) {
+          glide.mc = Math.min(5, Math.round((glide.mc + 0.5) * 10) / 10);
+          toast(`MacCready ${glide.mc.toFixed(1)} m/s`, '', 1.4);
+        }
+        break;
       case 'KeyQ': fm.kollsman = S.weather.qnh * 100; toast('Altimeter set to QNH', `${Math.round(S.weather.qnh)} hPa`, 1.6); break;
       case 'KeyZ': setAutoFlight(!S.autoFlight); break;
       case 'KeyN': setAutoLand(!autoLand.active); break;
@@ -1931,16 +2017,26 @@ function handleKeys() {
 }
 
 // ------------------------------------------------------------------ Camera & Attitude
-const acQuat = new THREE.Quaternion();
+const acQuat = new THREE.Quaternion(), acMat4 = new THREE.Matrix4();
+const qVx = new THREE.Vector3(), qVy = new THREE.Vector3(), qVz = new THREE.Vector3();
 const euler = new THREE.Euler(0, 0, 0, 'YXZ');
 const lookQ = new THREE.Quaternion();
 const headLag = new THREE.Vector3();
 const tmp = new THREE.Vector3();
 
+// Build visual quaternion directly from the 6-DOF body quaternion (fm.q) so loops,
+// vertical climbs, and inverted rolls never hit Euler gimbal lock.
 function aircraftAttitude() {
-  const o = fm.out;
-  euler.set(o.pitch, -o.heading, -o.roll);
-  acQuat.setFromEuler(euler);
+  const [qw, qx, qy, qz] = fm.q;
+  const r11 = 1 - 2 * (qy * qy + qz * qz), r12 = 2 * (qx * qy - qw * qz), r13 = 2 * (qx * qz + qw * qy);
+  const r21 = 2 * (qx * qy + qw * qz), r22 = 1 - 2 * (qx * qx + qz * qz), r23 = 2 * (qy * qz - qw * qx);
+  const r31 = 2 * (qx * qz - qw * qy), r32 = 2 * (qy * qz + qw * qx), r33 = 1 - 2 * (qx * qx + qy * qy);
+  // model X = body right, Y = body up, Z = body aft; scene = (east, up, -north)
+  qVx.set(r22, -r32, -r12);
+  qVy.set(-r23, r33, r13);
+  qVz.set(-r21, r31, r11);
+  acMat4.makeBasis(qVx, qVy, qVz);
+  acQuat.setFromRotationMatrix(acMat4);
   aircraft.group.quaternion.copy(acQuat);
 }
 
@@ -2165,7 +2261,13 @@ function updateHud(dt) {
       if (c.spoiler > 0.04) bits.push(`<i>SpdBrk ${Math.round(c.spoiler * 100)}%</i>`);
     } else {
       bits.push(`<em>THR ${Math.round(c.throttle * 100)}%</em>`);
+      if (c.mixture < 0.96) bits.push(`Mix ${Math.round(c.mixture * 100)}%`);
+      if (S.def.prop && S.def.prop.governor && c.prop < 0.98) bits.push(`Prop ${Math.round(c.prop * 100)}%`);
+      if (systems.sw.carbHeat) bits.push('<em>CarbHeat</em>');
     }
+    if (systems.sw.pitotHeat) bits.push('PitotHeat');
+    else if (systems.pitotIce >= 0.5) bits.push('<i>PITOT ICE (8)</i>');
+    if (systems.sw.tank && systems.sw.tank !== 'both') bits.push(`Tank ${systems.sw.tank.toUpperCase()}`);
     if (S.def.wing.flap && o.flapPos > 0.03) {
       const fMax = S.def.wing.flap.max ?? (S.def.wing.flap.detents ? S.def.wing.flap.detents[S.def.wing.flap.detents.length - 1] : 30);
       bits.push(`Flaps ${Math.round(o.flapPos * fMax)}°`);
@@ -2363,6 +2465,17 @@ function frame(now) {
       fm.ctl.brakeR = Math.max(fm.ctl.brakeR, 0.28);
     }
     updateAutoFlight(dt);
+    {
+      const k = input.keys;
+      if (k.has('ShiftLeft') || k.has('ShiftRight')) {
+        const obsTurn = (k.has('BracketRight') ? 1 : 0) - (k.has('BracketLeft') ? 1 : 0);
+        if (obsTurn) nav.turnObs(obsTurn * 45 * dt);
+      }
+      if (ap.on && !S.autoFlight && !autoLand.active) {
+        ap.heading = (ap.heading + ((k.has('ArrowRight') ? 1 : 0) - (k.has('ArrowLeft') ? 1 : 0)) * 0.35 * dt + 2 * Math.PI) % (2 * Math.PI);
+        ap.alt += ((k.has('ArrowDown') ? 1 : 0) - (k.has('ArrowUp') ? 1 : 0)) * 6 * dt;
+      }
+    }
     nav.update(fm);
     coupler.update();
 
@@ -2382,6 +2495,9 @@ function frame(now) {
       oat: o.oat, lwc: clouds.liquidAt(fm.pos[1], fm.pos[0], o.alt), precip: o.alt < S.weather.clouds.low.top ? S.weather.precip : 0,
       humidity: THREE.MathUtils.clamp(1 - (S.weather.tempC - S.weather.dewC) / 18, 0.2, 1), lat: S.airport.lat, variation: nav.out.variation || 0,
     });
+    for (const ev of systems.events.splice(0)) {
+      if (ev === 'seized') toast('Engine Seized!', 'Zero oil pressure — pitch for best glide', 3.5);
+    }
     glide.update(dt, fm, systems.ind);
     checkCrossCountryRecenter();
 
@@ -2502,10 +2618,9 @@ function frame(now) {
   const de = dep.runway.e0 * 0.5 + dep.runway.e1 * 0.5 - fm.pos[1];
   const dn = dep.runway.n0 * 0.5 + dep.runway.n1 * 0.5 - fm.pos[0];
   const homeDistM = Math.hypot(de, dn);
-  const polarLd = (S.def.polar && S.def.polar.ldMax) || (powered ? 10 : 34);
-  const reqGlideM = homeDistM / Math.max(8, polarLd * 0.85);
-  const arrivalM = o.alt - (S.airport.elev + reqGlideM);
   const windNow = air.meanWind(o.alt);
+  const arrivalM = powered ? o.alt - S.airport.elev - homeDistM / 8.5
+    : glide.arrivalHeight(fm, de, dn, S.airport.elev, windNow);
   const flapMaxDeg = S.def.wing.flap ? (S.def.wing.flap.max ?? (S.def.wing.flap.detents ? S.def.wing.flap.detents[S.def.wing.flap.detents.length - 1] : 30)) : 30;
   const cfgLabel = powered
     ? (S.def.wing.flap && o.flapPos > 0.03 ? `FLP ${Math.round(o.flapPos * flapMaxDeg)}°` : `THR ${Math.round(c.throttle * 100)}%`)
@@ -2514,10 +2629,16 @@ function frame(now) {
   const ilsNow = dep ? computeIlsDeviation(fm, dep) : null;
   cockpit.update(dt, fm, {
     heading: o.heading, e: fm.pos[1], n: fm.pos[0], runways: S.runways, dep,
+    range: Math.max(4500, homeDistM * 1.15),
     ils: ilsNow, autoLand: autoLand.active ? autoLand.phase : '',
     ident: S.airport.id, brg: (Math.atan2(de, dn) / D2R + 360) % 360,
     dist: homeDistM / 1852, distKm: homeDistM / 1000, arrivalM,
-    gs: o.gs / KT, gsMs: o.gs,
+    gs: o.gs / KT, gsMs: o.gs, trk: (o.gs > 2 ? o.track : o.heading) / D2R,
+    xpdr: '1200  ALT', oat: o.oat,
+    nav: nav.out, ap: ap.on, autoFlight: S.autoFlight,
+    apHdg: ((ap.heading - systems.variation) / D2R + 360) % 360, apAlt: ap.alt / FT,
+    qnh: fm.kollsman / 100, switches: systems.sw,
+    pitotIce: systems.pitotIce >= 0.5 || !!systems.failed.pitot,
     te: glide.te, netto: glide.netto, varioAvg: glide.avg, stf: glide.stf, mc: glide.mc, ld: glide.ldInst,
     trail: glide.trail, thermals: activeThermals, traffic: skyLife.traffic,
     xcTask, thermalBins: xcTask.thermalBins, circling: xcTask.circling,

@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three.module.js';
 import { FlightModel, Autopilot, stillAir } from '../js/fdm.js';
+import { Input } from '../js/input.js';
+import { XcTask } from '../js/xc-task.js';
 import ask21 from '../js/aircraft/ask21.js';
 import ventus2 from '../js/aircraft/ventus2.js';
 import { ThermalField, LaunchSystem, GlideComputer } from '../js/soaring.js';
@@ -123,6 +125,72 @@ function ok(name, cond, detail = '') {
     gc.update(4 * DT, fm, null);
   }
   ok('GlideComputer computes realistic polar sink & Netto ~ 0 in still air', Math.abs(gc.netto) < 0.55, `TE = ${gc.te.toFixed(2)} m/s, Netto = ${gc.netto.toFixed(2)} m/s`);
+}
+
+// Firmware sends both a progressive axis and a digital brake-zone indication.
+{
+  const pad = { id: 'Pico', connected: true, axes: [0, 0, 0, 1, -1], buttons: [{ value: 0 }] };
+  const listen = { addEventListener() {} };
+  const savedNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  globalThis.window = listen;
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { getGamepads: () => [pad] } });
+  try {
+    const input = new Input(listen);
+    for (let percent = 0; percent <= 100; percent++) {
+      const squeeze = percent / 100;
+      pad.axes[4] = squeeze * 2 - 1;
+      pad.buttons[0].value = Number(squeeze > 0.30);
+      const brake = input.pollGamepad().wheelBrake;
+      assert.ok(Math.abs(brake - squeeze) < (percent <= 3 ? 0.031 : 1e-8));
+    }
+    ok('Pico brake tracks its analog axis throughout the digital brake zone', true);
+    pad.axes.pop();
+    ok('Button-only controller still brakes', input.pollGamepad().wheelBrake === 1);
+  } finally {
+    delete globalThis.window;
+    if (savedNavigator) Object.defineProperty(globalThis, 'navigator', savedNavigator);
+    else delete globalThis.navigator;
+  }
+}
+
+{
+  const fm = new FlightModel(ventus2, stillAir);
+  fm.reset({ alt: 1500, speed: 32 }); fm.step(DT);
+  const gc = new GlideComputer();
+  const arrival = (e, n) => gc.arrivalHeight(fm, 20000, 0, 480, { e, n });
+  ok('Eastbound final glide gains margin with a tailwind and loses it with a headwind',
+    arrival(8, 0) > arrival(0, 0) && arrival(0, 0) > arrival(-8, 0));
+  ok('Crosswind costs glide range and an impossible track has no arrival estimate',
+    arrival(0, 8) < arrival(0, 0) && arrival(0, 90) === null && arrival(-90, 0) === null);
+  ok('Over the destination the margin equals height above the field',
+    gc.arrivalHeight(fm, 0, 0, 480, { e: 90, n: 0 }) === fm.out.alt - 480);
+
+  const lightMass = fm.mass;
+  const still = arrival(0, 0);
+  fm.ballast = 120;
+  ok('Arrival prediction uses the loaded mass at the selected glide speed',
+    fm.mass > lightMass && arrival(0, 0) < still);
+  const loadedArrival = arrival(0, 0);
+  gc.stf *= 1.25;
+  ok('Changing selected speed changes the predicted arrival', arrival(0, 0) !== loadedArrival);
+
+  const oldGeo = new Geo(46, 7);
+  const nextGeo = new Geo(oldGeo.lat(0), oldGeo.lon(140001));
+  const task = new XcTask(new THREE.Scene());
+  task.generate({ e: 140001, n: 0, heading: 0.6 });
+  const target = { ...task.waypoints[0] };
+  fm.pos[0] = 0; fm.pos[1] = 139999;
+  gc.update(1.2, fm);
+  fm.pos[1] += 2;
+  gc.update(DT, fm);
+  gc.reproject(oldGeo, nextGeo);
+  task.reproject(oldGeo, nextGeo);
+  fm.pos[1] = 0; gc.update(DT, fm);
+  ok('Recentering preserves flown distance and the map trail',
+    Math.abs(gc.distKm - 0.002) < 1e-8 && Math.abs(gc.trail[0].e + 2) < 1e-6);
+  const wp = task.waypoints[0];
+  ok('Active turnpoint retains its range and bearing after a 140 km origin change',
+    Math.abs(wp.e - (target.e - 140001)) < 1e-6 && Math.abs(wp.n - target.n) < 1e-6);
 }
 
 // 5. Google Photorealistic 3D Tiles: 64-bit WGS84 ECEF -> Local ENU geodesy & single-session quota lock

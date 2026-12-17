@@ -99,6 +99,10 @@ export class XcTask {
     this.enabled = true;
   }
 
+  reproject(previous, next) {
+    for (const wp of this.waypoints) previous.reproject(wp, next);
+  }
+
   toggle() {
     this.enabled = !this.enabled;
     if (!this.enabled) {

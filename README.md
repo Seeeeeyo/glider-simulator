@@ -59,7 +59,9 @@ Requires Node.js 20+ (no external npm packages):
 npm test
 ```
 
-Runs headless handbook aerodynamic validation across the sailplane fleet (`test/validate.mjs`), instrument & pitot-static fault verification (`test/systems.mjs`), radio navigation geometry (`test/nav.mjs`), and thermal/aerotow/winch launch verification (`test/soaring.mjs`).
+Runs fleet performance, aircraft systems, radio navigation, soaring and controller, autoland, and multiplayer checks. The fleet validator reports every result outside tolerance. A newly failing aircraft/check pair or a nonfinite measurement fails the command. Known misses are listed in [the fleet baseline](test/fleet-baseline.json). Remove an entry when its discrepancy is resolved so the test catches a recurrence.
+
+Run `npm run validation` to regenerate [the aircraft-by-aircraft report](validation.html).
 
 ## License
 

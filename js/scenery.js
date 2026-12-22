@@ -691,7 +691,7 @@ export class Scenery {
   photoOf(c) {
     const z = this.vt.info.maxZoom;
     const node = this.terrain.nodeAt(c.mx, c.my, z);
-    if (!node || !node.bitmap || node.z <= c.photoZ) return c.photo;
+    if (!node || !node.bitmap || node.photoMissing || node.z <= c.photoZ) return c.photo;
     const sh = z - node.z, size = 256 / 2 ** sh;
     const ctx = this.photoCtx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);

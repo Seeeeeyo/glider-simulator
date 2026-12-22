@@ -318,7 +318,7 @@ void main() {
   // shadow of the cloud deck: follow the sun ray up to the layer
   float up = max(uLightDir.y, 0.06);
   vec2 sp = xz + uLightDir.xz * ((uLow.x + uLow.y) * 0.5 - vAlt) / up;
-  float shade = 1.0 - 0.78 * cloudCover(sp, uLow.z) * step(vAlt, uLow.x);
+  float shade = 1.0 - 0.78 * lowCloudCover(sp) * step(vAlt, uLow.x);
   shade *= 1.0 - 0.55 * cloudCover(sp * 0.37 + 9000.0, uMid.z);
   vec3 light = uSunLight * ndl * shade * 1.15 + uAmbient * skyVis;
   vec3 col = albedo * (1.0 + grain * landMask) * light;

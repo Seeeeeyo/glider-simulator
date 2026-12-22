@@ -301,7 +301,7 @@ float cloudShade() {
   vec2 xz = vRel.xz + uCamXZ;
   float up = max(uLightDir.y, 0.06);
   vec2 sp = xz + uLightDir.xz * ((uLow.x + uLow.y) * 0.5 - vAlt) / up;
-  float shade = 1.0 - 0.78 * cloudCover(sp, uLow.z) * step(vAlt, uLow.x);
+  float shade = 1.0 - 0.78 * lowCloudCover(sp) * step(vAlt, uLow.x);
   return shade * (1.0 - 0.55 * cloudCover(sp * 0.37 + 9000.0, uMid.z));
 }`;
 

@@ -184,7 +184,7 @@ void main() {
   // Cloud deck shadow projected onto Google 3D photogrammetry
   float up = max(uLightDir.y, 0.06);
   vec2 sp = xz + uLightDir.xz * ((uLow.x + uLow.y) * 0.5 - vAlt) / up;
-  float shade = 1.0 - 0.72 * cloudCover(sp, uLow.z) * step(vAlt, uLow.x);
+  float shade = 1.0 - 0.72 * lowCloudCover(sp) * step(vAlt, uLow.x);
   shade *= 1.0 - 0.50 * cloudCover(sp * 0.37 + 9000.0, uMid.z);
 
   // Subtle 3D geometric normal sun-relief shading so ridges, facades, and trees pop with crisp depth

@@ -147,6 +147,38 @@ export class Air {
     return m;
   }
 
+  // Trapped lee wave, after linear theory: every piece of high ground upwind sets off a train of
+  // standing waves, so the response is the upwind terrain profile folded with a damped cosine.
+  // Air falls off the back of the ridge, then rises half a wavelength downwind and again each
+  // wavelength after. The pattern uses one wind, near ridge height, so bars stand still over
+  // the ground and stay vertical as you climb.
+  leeWave(n, e, alt, gh) {
+    const m = this.meanWind(this.elev + 2500);
+    const strength = Math.max(0, Math.min(1, (m.spd - 12) / 6));
+    const low = Math.max(0, Math.min(1, (alt - gh - 250) / 900));
+    if (strength === 0 || low === 0) return 0;
+    const un = m.n / m.spd, ue = m.e / m.spd, spd = m.spd;
+    const k = 2 * Math.PI / Math.max(4200, spd * 340); // wavelength ~5-9 km
+    const DS = 500, N = 32, h = this._waveH || (this._waveH = new Float64Array(N));
+    let sw = 0, sh = 0;
+    for (let i = 0; i < N; i++) {
+      const s = (i + 0.5) * DS;
+      const w = (1 - Math.exp(-s / 700)) * Math.exp(-s / 9000) * Math.min(1, (N - i) / 8);
+      h[i] = this.terrain.heightAt(e - ue * s, n - un * s);
+      sw += w; sh += w * h[i];
+    }
+    const mean = sh / sw; // a plateau of any height makes no wave
+    let r = 0;
+    for (let i = 0; i < N; i++) {
+      const s = (i + 0.5) * DS;
+      const w = (1 - Math.exp(-s / 700)) * Math.exp(-s / 9000) * Math.min(1, (N - i) / 8);
+      r -= w * (h[i] - mean) * Math.cos(k * s) * DS;
+    }
+    const top = this.elev + 5000;
+    const env = strength * low * low * (3 - 2 * low) * (alt > top ? Math.exp(-(alt - top) / 2500) : 1);
+    return 5 * Math.tanh(r * k * spd / 24000) * env;
+  }
+
   update(dt, fm, simTime = 0) {
     const o = this.out, w = this.w;
     const alt = -fm.pos[2], agl = Math.max(fm.out.agl, 0);
@@ -166,17 +198,8 @@ export class Air {
         const dhde = (this.terrain.heightAt(e + s, n) - this.terrain.heightAt(e - s, n)) / (2 * s);
         ridge = Math.max(-6.5, Math.min(6.5, (m.n * dhdn + m.e * dhde) * 1.15)) * Math.exp(-agl / 520) * Math.min(1, agl / 12);
       }
-      // Mountain wave downwind of major ridges in strong winds aloft (>12 m/s)
-      if (m.spd > 12 && alt > gh + 250) {
-        const un = m.n / m.spd, ue = m.e / m.spd;
-        const upRidge = this.terrain.heightAt(e - ue * 3200, n - un * 3200) - this.terrain.heightAt(e - ue * 6200, n - un * 6200);
-        if (upRidge < -260) {
-          const lambda = Math.max(4200, m.spd * 340); // trapped lee-wave wavelength ~5-9 km
-          const phase = (3200 / lambda) * 2 * Math.PI;
-          wave = Math.min(4.5, (-upRidge / 380) * (m.spd / 16)) * Math.cos(phase) * Math.exp(-Math.max(0, agl - 1800) / 3200);
-        }
-      }
     }
+    if (this.terrain) wave = this.leeWave(n, e, alt, gh);
 
     // 2. Convective thermal plumes + spanwise wing-lifting roll shear
     let thermal = 0, spanRoll = 0;

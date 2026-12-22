@@ -16,9 +16,10 @@ const SPLIT = 2.25, MAX_ACTIVE = 42;
 const EMPTY_BMP_PROMISE = typeof createImageBitmap === 'function' && typeof ImageData !== 'undefined'
   ? createImageBitmap(new ImageData(1, 1))
   : null;
-// what a tile wears when neither it nor its parent has a picture: plain meadow green
+// what a tile wears when neither it nor its parent has a picture: plain meadow green,
+// full tile size because children cut their quarter out of it
 const PLAIN_BMP_PROMISE = typeof createImageBitmap === 'function' && typeof ImageData !== 'undefined'
-  ? createImageBitmap(new ImageData(new Uint8ClampedArray([86, 104, 70, 255]), 1, 1))
+  ? createImageBitmap(new ImageData(new Uint8ClampedArray(new Uint32Array(65536).fill(0xff466856).buffer), 256, 256))
   : null;
 const quarterOfParent = (node) => createImageBitmap(node.parent.bitmap, (node.x & 1) * 128, (node.y & 1) * 128, 128, 128, { resizeWidth: 256, resizeHeight: 256, resizeQuality: 'high' });
 const IMAGE_TIMEOUT = 15000, MAX_PHOTO_RETRIES = 6;

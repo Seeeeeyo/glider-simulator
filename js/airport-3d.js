@@ -57,7 +57,7 @@ void main() {
   vec2 xz = vRel.xz + uCamXZ;
   float up = max(uLightDir.y, 0.06);
   vec2 sp = xz + uLightDir.xz * ((uLow.x + uLow.y) * 0.5 - vAlt) / up;
-  float shade = 1.0 - 0.76 * cloudCover(sp, uLow.z) * step(vAlt, uLow.x);
+  float shade = 1.0 - 0.76 * lowCloudCover(sp) * step(vAlt, uLow.x);
   shade *= 1.0 - 0.52 * cloudCover(sp * 0.37 + 9000.0, uMid.z);
   vec3 albedo = vColor * uTint;
   vec3 col = albedo * (uSunLight * ndl * shade * 1.12 + uAmbient * skyVis);

@@ -16,6 +16,13 @@ const SPLIT = 2.25, MAX_ACTIVE = 42;
 const EMPTY_BMP_PROMISE = typeof createImageBitmap === 'function' && typeof ImageData !== 'undefined'
   ? createImageBitmap(new ImageData(1, 1))
   : null;
+// what a tile wears when neither it nor its parent has a picture: plain meadow green,
+// full tile size because children cut their quarter out of it
+const PLAIN_BMP_PROMISE = typeof createImageBitmap === 'function' && typeof ImageData !== 'undefined'
+  ? createImageBitmap(new ImageData(new Uint8ClampedArray(new Uint32Array(65536).fill(0xff466856).buffer), 256, 256))
+  : null;
+const quarterOfParent = (node) => createImageBitmap(node.parent.bitmap, (node.x & 1) * 128, (node.y & 1) * 128, 128, 128, { resizeWidth: 256, resizeHeight: 256, resizeQuality: 'high' });
+const IMAGE_TIMEOUT = 15000, MAX_PHOTO_RETRIES = 6;
 const IMG_URL = (z, x, y) => live.source.url.replace('{z}', z).replace('{x}', x).replace('{y}', y);
 const DEM_URL = (z, x, y) => `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
 
@@ -318,7 +325,7 @@ void main() {
   // shadow of the cloud deck: follow the sun ray up to the layer
   float up = max(uLightDir.y, 0.06);
   vec2 sp = xz + uLightDir.xz * ((uLow.x + uLow.y) * 0.5 - vAlt) / up;
-  float shade = 1.0 - 0.78 * cloudCover(sp, uLow.z) * step(vAlt, uLow.x);
+  float shade = 1.0 - 0.78 * lowCloudCover(sp) * step(vAlt, uLow.x);
   shade *= 1.0 - 0.55 * cloudCover(sp * 0.37 + 9000.0, uMid.z);
   vec3 light = uSunLight * ndl * shade * 1.15 + uAmbient * skyVis;
   vec3 col = albedo * (1.0 + grain * landMask) * light;
@@ -389,6 +396,7 @@ export class Terrain {
     this.uv = this.makeUv();
     this.cam = { e: 0, n: 0, u: 0 };
     this.failures = 0;
+    this.photoRetries = 0;
     this.fallbackH = 0;
   }
 
@@ -470,17 +478,64 @@ export class Terrain {
     const src = live.source;
     // finer than the service goes, the mesh keeps refining under its parent's picture, enlarged
     if (node.z > src.maxZoom && node.parent && node.parent.bitmap) {
-      return createImageBitmap(node.parent.bitmap, (node.x & 1) * 128, (node.y & 1) * 128, 128, 128, { resizeWidth: 256, resizeHeight: 256, resizeQuality: 'high' });
+      node.photoMissing = node.parent.photoMissing;
+      return quarterOfParent(node);
     }
     let res;
-    try { res = await cachedOpenFetch(IMG_URL(node.z, node.x, node.y), { mode: 'cors' }); } catch (err) { imageryResult(false); throw err; }
+    try { res = await cachedOpenFetch(IMG_URL(node.z, node.x, node.y), { mode: 'cors', signal: AbortSignal.timeout(IMAGE_TIMEOUT) }); } catch (err) { imageryResult(false); throw err; }
     if (res.status === 404 || res.status === 400 || res.status === 204) throw new Error('nodata');
     if (!res.ok) { imageryResult(false); throw new Error('imagery ' + res.status); }
-    const blob = await res.blob();
+    let blob;
+    try { blob = await res.blob(); } catch (err) { imageryResult(false); throw err; }
     // beyond its coverage some services answer with a tiny placeholder
     if (node.z >= 14 && blob.size < src.emptyBelow) throw new Error('nodata');
     try { const bmp = await createImageBitmap(blob); imageryResult(true); return bmp; }
     catch (err) { imageryResult(false); throw err; }      // an error page where a picture should be
+  }
+  // The ground never waits on its picture. When the imagery service is down a tile is built from
+  // elevation alone, wearing its parent's picture or plain green, and asks again later.
+  async imageOrStandIn(node) {
+    try { return await this.fetchImage(node); } catch (err) {
+      if (err.message === 'nodata' && node.parent) throw err;   // the service has nothing this fine: not an outage
+      node.photoMissing = true;
+      if (node.parent && node.parent.bitmap) return quarterOfParent(node);
+      return createImageBitmap(await PLAIN_BMP_PROMISE);
+    }
+  }
+  async retryPhoto(node) {
+    node.photoRetry = true;
+    this.photoRetries++;
+    let bmp = null;
+    try {
+      node.photoMissing = false;                                // fetchImage sets it again if it only had the parent's to give
+      bmp = await this.fetchImage(node);
+    } catch (err) {
+      node.photoMissing = true;
+      if (err.message === 'nodata' && node.parent && node.parent.bitmap && !node.parent.photoMissing) {
+        bmp = await quarterOfParent(node).catch(() => null);
+        node.photoMissing = !bmp;
+      }
+    } finally { this.photoRetries--; node.photoRetry = false; }
+    if (node.disposed || node.photoMissing) {
+      if (bmp) bmp.close();
+      node.photoWait = Math.min(120000, (node.photoWait || 7500) * 2);
+      node.photoAt = performance.now() + node.photoWait;
+      return;
+    }
+    const oldTex = node.tex, oldBmp = node.bitmap;
+    node.bitmap = bmp;
+    node.tex = node.mesh.material.uniforms.map.value = this.photoTexture(bmp);
+    oldTex.dispose(); oldBmp.close();
+  }
+  photoTexture(bmp) {
+    const tex = new THREE.Texture(bmp);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.flipY = false;
+    tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.anisotropy = this.aniso;
+    tex.needsUpdate = true;
+    return tex;
   }
   getDem(z, x, y) {
     const key = z + '/' + x + '/' + y;
@@ -532,7 +587,7 @@ export class Terrain {
     try {
       const ze = Math.max(0, Math.min(DEM_MAX_Z, node.z - DEM_LAG));
       const shift = node.z - ze;
-      const [bmp, dem] = await Promise.all([this.fetchImage(node), this.getDem(ze, node.x >> shift, node.y >> shift)]);
+      const [bmp, dem] = await Promise.all([this.imageOrStandIn(node), this.getDem(ze, node.x >> shift, node.y >> shift)]);
       if (node.disposed) { bmp.close(); return; }
       node.bitmap = bmp; node.dem = dem; node.demShift = shift;
       node.state = 'built';
@@ -558,11 +613,12 @@ export class Terrain {
       const ze = Math.max(0, Math.min(DEM_MAX_Z, node.z - DEM_LAG));
       const shift = node.z - ze;
       const [bmp, dem] = await Promise.all([
-        createImageBitmap(node.parent.bitmap, (node.x & 1) * 128, (node.y & 1) * 128, 128, 128, { resizeWidth: 256, resizeHeight: 256, resizeQuality: 'high' }),
+        quarterOfParent(node),
         this.getDem(ze, node.x >> shift, node.y >> shift),
       ]);
       if (node.disposed) { bmp.close(); return; }
       node.bitmap = bmp; node.dem = dem; node.demShift = shift;
+      node.photoMissing = node.parent.photoMissing;
       node.noSplitUntil = Infinity;
       node.state = 'built';
       this.buildQueue.push(node);
@@ -636,13 +692,8 @@ export class Terrain {
     geom.setAttribute('uv', this.uv);
     geom.setIndex(this.index);
     geom.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.5 * (minH + maxH), 0), Math.hypot(node.se, node.sn) * 0.5 + (maxH - minH) * 0.5 + skirt + 300);
-    const tex = new THREE.Texture(node.bitmap);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.flipY = false;
-    tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
-    tex.minFilter = THREE.LinearMipmapLinearFilter;
-    tex.anisotropy = this.aniso;
-    tex.needsUpdate = true;
+    const tex = this.photoTexture(node.bitmap);
+    if (node.photoMissing) node.photoAt = performance.now() + 15000;
     // until this tile has a water mask of its own it reads its quadrant of its parent's
     const pw = node.parent && node.parent.water;
     node.water = { tex: pw ? pw.tex : this.dry, uv: new THREE.Vector4(1, 1, 0, 0), own: false, done: false };
@@ -803,6 +854,7 @@ export class Terrain {
     for (let i = 0; i < this.visible.length; i++) {
       const node = this.visible[i];
       node.mesh.position.set(node.ce - e, -u, -(node.cn - n));
+      if (node.photoMissing && !node.photoRetry && !this.demOnly && this.photoRetries < MAX_PHOTO_RETRIES && t0 > node.photoAt) this.retryPhoto(node);
     }
   }
 

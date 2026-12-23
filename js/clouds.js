@@ -273,17 +273,36 @@ export const cloudUniforms = {
   uLow: { value: new THREE.Vector4(1500, 2750, 0, 0.009) },   // base m, top m, coverage 0..1, density 1/m
   uMid: { value: new THREE.Vector4(4200, 4900, 0, 0.0042) },
   uCloudOffset: { value: new THREE.Vector2() },
+  uThermalMap: { value: null },                               // R: cumulus over a thermal, G: thin the random field
+  uThermalRect: { value: new THREE.Vector3(0, 0, 1) },        // centre x, z and width, m
 };
+
+const TH_SIZE = 128, TH_WIDTH = 25600, TH_THIN = 0.15;
+const lowEdge = (cover) => 0.115 + (0.075 - 0.115) * cover;
 
 export const CLOUD_COVER_GLSL = /* glsl */`
 uniform sampler2D uWeatherMap;
 uniform vec4 uLow;
 uniform vec4 uMid;
 uniform vec2 uCloudOffset;
+uniform sampler2D uThermalMap;
+uniform vec3 uThermalRect;
 float weatherNoise(vec2 xz) { return texture2D(uWeatherMap, (xz + uCloudOffset) / 64000.0).r; }
+// Low cloud marks the lift: thermals raise the coverage field, the random field thins out to make room
+float thermalCumulus(float n, vec2 xz, float cov) {
+  vec2 uv = (xz - uThermalRect.xy) / uThermalRect.z + 0.5;
+  if (uv.x <= 0.0 || uv.y <= 0.0 || uv.x >= 1.0 || uv.y >= 1.0) return n;
+  vec2 th = texture2D(uThermalMap, uv).rg;
+  float lo = 1.0 - cov - mix(0.115, 0.075, cov);
+  return max(n - ${TH_THIN.toFixed(3)} * th.g, lo + th.r * (1.0 - lo));
+}
 float cloudCover(vec2 xz, float cov) {
   float n = weatherNoise(xz);
   return step(0.002, cov) * smoothstep(1.0 - cov - 0.08, 1.0 - cov + 0.08, n);
+}
+float lowCloudCover(vec2 xz) {
+  float n = thermalCumulus(weatherNoise(xz), xz, uLow.z);
+  return step(0.002, uLow.z) * smoothstep(1.0 - uLow.z - 0.08, 1.0 - uLow.z + 0.08, n);
 }
 `;
 
@@ -322,7 +341,7 @@ float layerDensity(vec3 p, vec4 L, float mid, float lod) {
   vec2 wxz = mix(p.xz + shear, p.xz * 0.37 + 9000.0, mid);
   vec4 wm = texture2D(uWeatherMap, (wxz + uCloudOffset) / 64000.0);
 
-  float n = mix(wm.r, mix(wm.r, wm.b, 0.62), mid);
+  float n = mid < 0.5 ? thermalCumulus(wm.r, p.xz, L.z) : mix(wm.r, wm.b, 0.62);
   float thr = 1.0 - L.z;
   float edgeW = mix(0.115, 0.075, L.z);
   float cov = smoothstep(thr - edgeW, thr + edgeW, n);
@@ -605,6 +624,12 @@ export class Clouds {
     this._weatherLow = wm.lowCpu;
     this._weatherMid = wm.midCpu;
     this._weatherSize = wm.size;
+    this._thermal = new Uint8Array(TH_SIZE * TH_SIZE * 2);
+    const tt = new THREE.DataTexture(this._thermal, TH_SIZE, TH_SIZE, THREE.RGFormat, THREE.UnsignedByteType);
+    tt.minFilter = tt.magFilter = THREE.LinearFilter;
+    tt.unpackAlignment = 1;
+    tt.needsUpdate = true;
+    cloudUniforms.uThermalMap.value = tt;
     cloudUniforms.uWeatherMap.value = wm.tex;
     this.uniforms = {
       uScene: { value: null },
@@ -640,6 +665,51 @@ export class Clouds {
     this.uniforms.uRain.value = Math.min(1, w.precip / 4);
   }
 
+  // Stamp a cumulus on top of every active thermal around (e, n). Blue days have no cloud
+  // to give, and a closed deck hides its thermals, so both leave the field alone.
+  setThermals(list, e, n) {
+    const L = cloudUniforms.uLow.value, px = TH_WIDTH / TH_SIZE, half = TH_WIDTH / 2;
+    const cx = Math.round(e / px) * px, cz = Math.round(-n / px) * px;
+    const buf = this._thermal;
+    buf.fill(0);
+    cloudUniforms.uThermalRect.value.set(cx, cz, TH_WIDTH);
+    if (list.length && L.z > 0.08 && L.z < 0.68) {
+      for (let j = 0; j < TH_SIZE; j++) {
+        for (let i = 0; i < TH_SIZE; i++) {
+          const rim = Math.min(i, j, TH_SIZE - 1 - i, TH_SIZE - 1 - j) / 16;
+          buf[(j * TH_SIZE + i) * 2 + 1] = 255 * Math.min(1, rim);
+        }
+      }
+      for (const th of list) {
+        const x = (th.topE - cx + half) / px - 0.5, z = (-th.topN - cz + half) / px - 0.5;
+        const R = th.radius * 4.2 / px;
+        const peak = Math.min(1, 0.3 + th.wCore * 0.16) * Math.min(1, th.wCore / 0.8);
+        for (let j = Math.max(1, Math.ceil(z - R)); j <= Math.min(TH_SIZE - 2, z + R); j++) {
+          for (let i = Math.max(1, Math.ceil(x - R)); i <= Math.min(TH_SIZE - 2, x + R); i++) {
+            const q = 1 - ((i - x) ** 2 + (j - z) ** 2) / (R * R);
+            if (q <= 0) continue;
+            const k = (j * TH_SIZE + i) * 2;
+            buf[k] = Math.max(buf[k], 255 * peak * q * Math.sqrt(q));
+          }
+        }
+      }
+    }
+    cloudUniforms.uThermalMap.value.needsUpdate = true;
+  }
+
+  // CPU twin of thermalCumulus() in the shader
+  _thermalCumulus(v, x, z, cover) {
+    const r = cloudUniforms.uThermalRect.value;
+    const fx = ((x - r.x) / r.z + 0.5) * TH_SIZE - 0.5, fz = ((z - r.y) / r.z + 0.5) * TH_SIZE - 0.5;
+    const i = Math.floor(fx), j = Math.floor(fz);
+    if (i < 0 || j < 0 || i >= TH_SIZE - 1 || j >= TH_SIZE - 1) return v;
+    const tx = fx - i, tz = fz - j, b = this._thermal, k = (j * TH_SIZE + i) * 2, row = TH_SIZE * 2;
+    const at = (c) => ((b[k + c] * (1 - tx) + b[k + 2 + c] * tx) * (1 - tz)
+      + (b[k + row + c] * (1 - tx) + b[k + row + 2 + c] * tx) * tz) / 255;
+    const lo = 1 - cover - lowEdge(cover);
+    return Math.max(v - TH_THIN * at(1), lo + at(0) * (1 - lo));
+  }
+
   // How much cloud water there is at a point, 0..1, read from the same 16-bit
   // coverage field the shader draws: if you can see yourself inside the cloud,
   // this says so. Icing, cloud-entry whiteout and in-cloud turbulence use it.
@@ -659,7 +729,7 @@ export class Clouds {
       if (L.z <= 0.002 || alt <= L.x || alt >= L.y) return 0;
       const thr = 1 - L.z;
       const rVal = sample(this._weatherLow, x, z);
-      const nz = isMid ? rVal * 0.42 + sample(this._weatherMid, x, z) * 0.58 : rVal;
+      const nz = isMid ? rVal * 0.42 + sample(this._weatherMid, x, z) * 0.58 : this._thermalCumulus(rVal, x, z, L.z);
       const c = Math.min(1, Math.max(0, (nz - (thr - 0.08)) / 0.16));
       const h = (alt - L.x) / (L.y - L.x);
       return c * Math.min(1, h / 0.1) * Math.min(1, (1 - h) / 0.18);

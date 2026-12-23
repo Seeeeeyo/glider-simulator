@@ -62,6 +62,15 @@ export class ThermalField {
     return { n: baseN, e: baseE, radius, wCore, topAlt, groundElev, phase, seed: h0 };
   }
 
+  // Drift and lean shared by every query. Both hang off the airfield elevation, never the
+  // ground under the glider: a plume must stay put when the terrain below the wing changes.
+  _drift(air, time) {
+    const datum = air.elev || 0;
+    const mw = air.meanWind(datum + 450);
+    const driftT = time % 36000;
+    return { datum, n: mw.n * driftT * 0.55, e: mw.e * driftT * 0.55, leanN: mw.n * 0.16, leanE: mw.e * 0.16 };
+  }
+
   // Sample vertical air velocity (+ up, m/s) at world (n, e, alt)
   sample(n, e, alt, gh, air, time) {
     const scale = this.scale;
@@ -99,10 +108,10 @@ export class ThermalField {
     if (env <= 0.001) return 0;
 
     // Plume drift with lower-boundary-layer wind + altitude wind lean
-    const mw = air.meanWind(gh + 450);
-    const driftT = time % 36000;
-    const driftN = mw.n * driftT * 0.55 + mw.n * Math.max(0, agl) * 0.16;
-    const driftE = mw.e * driftT * 0.55 + mw.e * Math.max(0, agl) * 0.16;
+    const dr = this._drift(air, time);
+    const rise = Math.max(0, alt - dr.datum);
+    const driftN = dr.n + dr.leanN * rise;
+    const driftE = dr.e + dr.leanE * rise;
 
     const ci0 = Math.floor((n - driftN) / this.cell);
     const cj0 = Math.floor((e - driftE) / this.cell);
@@ -147,10 +156,7 @@ export class ThermalField {
     const gh = air.elev || 0;
     const low = w.clouds && w.clouds.low;
     const topAlt = Math.max(gh + 950, low && low.cover > 0.08 ? low.base + 80 : gh + 1850);
-    const mw = air.meanWind(gh + 450);
-    const driftT = time % 36000;
-    const driftN = mw.n * driftT * 0.55;
-    const driftE = mw.e * driftT * 0.55;
+    const { datum, n: driftN, e: driftE, leanN, leanE } = this._drift(air, time);
     const cells = Math.ceil(range / this.cell);
     const ci0 = Math.floor((n - driftN) / this.cell);
     const cj0 = Math.floor((e - driftE) / this.cell);
@@ -159,16 +165,15 @@ export class ThermalField {
         const p = this.plumeAtCell(ci0 + di, cj0 + dj, time, driftN, driftE, baseStrength, topAlt, gh);
         if (!p) continue;
         const ground = air.terrain ? air.terrain.heightAt(p.e, p.n) : gh;
-        const aglTop = Math.max(600, topAlt - ground);
-        const leanN = mw.n * 0.16, leanE = mw.e * 0.16;
-        const topN = p.n + leanN * aglTop;
-        const topE = p.e + leanE * aglTop;
-        const aglNow = gliderAlt != null ? Math.max(0, gliderAlt - ground) : aglTop * 0.5;
-        const coreN = p.n + leanN * aglNow;
-        const coreE = p.e + leanE * aglNow;
+        const riseTop = topAlt - datum;
+        const topN = p.n + leanN * riseTop;
+        const topE = p.e + leanE * riseTop;
+        const riseNow = gliderAlt != null ? Math.max(0, gliderAlt - datum) : riseTop * 0.5;
+        const coreN = p.n + leanN * riseNow;
+        const coreE = p.e + leanE * riseNow;
         const dist = Math.hypot(coreN - n, coreE - e);
         if (dist <= range) {
-          out.push({ ...p, ground, topAlt: Math.max(topAlt, ground + 650), topN, topE, coreN, coreE, leanN, leanE, dist });
+          out.push({ ...p, ground, topAlt: Math.max(topAlt, ground + 650), topN, topE, coreN, coreE, leanN, leanE, datum, dist });
         }
       }
     }
@@ -232,8 +237,9 @@ export class ThermalVisuals {
         const m = this.rings[ri++];
         const frac = ((time * 0.045 + k / 3 + th.seed) % 1);
         const agl = 90 + frac * spanH;
-        const rn = th.n + th.leanN * agl;
-        const re = th.e + th.leanE * agl;
+        const rise = Math.max(0, th.ground + agl - th.datum);
+        const rn = th.n + th.leanN * rise;
+        const re = th.e + th.leanE * rise;
         m.position.set(re - cam.e, th.ground + agl - cam.u, -(rn - cam.n));
         m.scale.setScalar(th.radius * (0.55 + 0.15 * Math.sin(frac * Math.PI)));
         m.visible = true;
@@ -656,6 +662,15 @@ export class LaunchSystem {
   }
 }
 
+// MacCready optimum for the polar in polarSink(), as a multiple of best-glide speed. Minimising
+// (sink + MC - airmass) / V gives x^3 - 1/x = (MC - airmass) / (sink at best glide).
+// Floored just above minimum-sink speed: slower than that only costs height and stall margin.
+export function speedToFlyRatio(load) {
+  let x = Math.max(1, Math.cbrt(Math.max(0, load)));
+  for (let i = 0; i < 6; i++) x = Math.max(0.5, x - (x * x * x - 1 / x - load) / (3 * x * x + 1 / (x * x)));
+  return clamp(x, 0.82, 2);
+}
+
 // Sailplane polar & XC glide computer (Total Energy, Netto, MacCready Speed-to-Fly, 20s Thermal Averager, Trail)
 export class GlideComputer {
   constructor() {
@@ -739,17 +754,19 @@ export class GlideComputer {
     this.te += Math.min(1, dt / 0.45) * (teRaw - this.te);
     this.avg += Math.min(1, dt / 20.0) * (this.te - this.avg);
 
-    const sink = this.polarSink(fm.def, o.ias, o.mass || 520, o.gLoad);
+    // The polar is written in indicated airspeed: true sink grows as the air thins
+    const densityFactor = Math.sqrt(1.225 / (o.rho || 1.225));
+    const sink = this.polarSink(fm.def, o.ias, o.mass || 520, o.gLoad) * densityFactor;
     const spoilerSink = (fm.ctl.spoiler || 0) * 3.8;
     this.netto = this.te + sink + spoilerSink;
 
-    // MacCready Speed-to-Fly: faster in sink and high MC, slower near lift
+    // MacCready Speed-to-Fly: faster in sink and high MC, slower in lift
     const p = (fm.def && fm.def.polar) || { vBestKmh: 90, ldMax: 34 };
     const refMass = p.refMass || fm.def.mass.max * 0.88;
     const vBest = p.vBestKmh / 3.6 * Math.sqrt(fm.mass / refMass);
-    const airMassSink = Math.max(-3, -this.netto);
-    const mcFactor = Math.sqrt(clamp(1 + (this.mc + Math.max(0, airMassSink)) / (vBest / p.ldMax * 1.8), 0.72, 2.25));
-    this.stf += Math.min(1, dt / 1.2) * (vBest * mcFactor - this.stf);
+    const vMax = fm.def.limits ? fm.def.limits.vne * 0.5144 * 0.9 : vBest * 2;
+    const want = vBest * speedToFlyRatio((this.mc - this.netto) / (vBest / p.ldMax * densityFactor));
+    this.stf += Math.min(1, dt / 1.2) * (Math.min(want, vMax) - this.stf);
 
     if (o.vs < -0.15 && o.gs > 8) {
       const ld = o.gs / (-o.vs);

@@ -219,7 +219,7 @@ const GLIDER_KEYS = [
   [['KeyB'], 'B / Btn 5', 'Dump water ballast'],
   [null, '. / Space', 'Wheel brake'],
   [['Minus', 'Equal'], '-  =', 'MacCready − / +'],
-  [['KeyA'], 'A', 'Audio variometer'],
+  [['Digit0'], '0', 'Audio variometer'],
   [['KeyC'], '1 2 3 4 / C', 'Cockpit · Canopy · Chase · Fly-By'],
   [['Digit5'], '5', 'Live Airspace Map (all pilots)'],
   [['KeyU'], 'U', 'Metric / Imperial'],
@@ -1927,6 +1927,8 @@ function handleKeys() {
           systems.sw.tank = { both: 'left', left: 'right', right: 'both' }[systems.sw.tank] || 'both';
           sound.clunk(0.4);
           toast(`Fuel Selector: ${systems.sw.tank.toUpperCase()}`, '', 1.4);
+        } else {
+          toggleVarioAudio();
         }
         break;
       case 'Backquote': {
@@ -1968,7 +1970,6 @@ function handleKeys() {
       case 'KeyV': stepFlap(-1); break;
       case 'KeyG': toggleGearOrView(); break;
       case 'KeyB': toggleBallastOrAux(); break;
-      case 'KeyA': toggleVarioAudio(); break;
       case 'KeyM': toggleThermalHelpers(); break;
       case 'KeyX': toggleXcTask(); break;
       case 'KeyO': toggleSmoke(); break;
@@ -2276,7 +2277,8 @@ function updateHud(dt) {
     if (!o.firing && o.rpm < (isJet ? 25 : 300)) bits.push('<i>Engine Stopped (E)</i>');
   } else {
     if (Math.abs(air.totalLift) > 0.25 && !o.onGround) {
-      const kind = Math.abs(air.thermalLift) >= Math.abs(air.ridgeLift) ? 'Thermal' : 'Ridge';
+      const kind = [['Thermal', air.thermalLift], ['Ridge', air.ridgeLift], ['Wave', air.waveLift]]
+        .reduce((a, b) => (b[1] > a[1] ? b : a))[0];
       bits.push(air.totalLift > 0 ? `<em>${kind} +${air.totalLift.toFixed(1)} m/s</em>` : `Sink ${air.totalLift.toFixed(1)} m/s`);
     }
     if (c.spoiler > 0.02) bits.push(`<i>Airbrake ${Math.round(c.spoiler * 100)}%</i>`);
@@ -2550,7 +2552,9 @@ function frame(now) {
   thermalRefreshT -= dt;
   if (thermalRefreshT <= 0) {
     thermalRefreshT = 0.25;
-    activeThermals = thermals.nearby(fm.pos[0], fm.pos[1], air, S.elapsed, 11000, o.alt);
+    const around = thermals.nearby(fm.pos[0], fm.pos[1], air, S.elapsed, 18000, o.alt);
+    activeThermals = around.filter((th) => th.dist <= 11000);
+    clouds.setThermals(around, fm.pos[1], fm.pos[0]);
   }
 
   // Sun, sky, haze & thermal cumulus puffs

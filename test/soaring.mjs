@@ -6,8 +6,9 @@ import { Input } from '../js/input.js';
 import { XcTask } from '../js/xc-task.js';
 import ask21 from '../js/aircraft/ask21.js';
 import ventus2 from '../js/aircraft/ventus2.js';
-import { ThermalField, LaunchSystem, GlideComputer } from '../js/soaring.js';
+import { ThermalField, LaunchSystem, GlideComputer, speedToFlyRatio } from '../js/soaring.js';
 import { Air, presetWeather } from '../js/weather.js';
+import { Clouds } from '../js/clouds.js';
 import { Geo } from '../js/geo.js';
 import { GooglePhotorealisticTiles, egm96Offset } from '../js/google-tiles.js';
 
@@ -38,6 +39,53 @@ function ok(name, cond, detail = '') {
 
   const shear = tf.rollShear(th.coreN, th.coreE - th.radius * 0.65, 1100, 480, air, 120, 0, 1, 17);
   ok('Spanwise thermal gradient banks wing away from core', shear > 0.02, `gp = ${shear.toFixed(3)} rad/s`);
+}
+
+// 1b. Thermals stay where the map and the clouds show them, whatever the terrain below
+{
+  const air = new Air();
+  air.set(presetWeather('fair', 480), 480);
+  const tf = new ThermalField();
+  const clouds = new Clouds();
+  clouds.setWeather(air.w);
+  let marked = 0, strong = 0;
+  for (const t of [120, 1800, 3600]) {
+    const list = tf.nearby(0, 0, air, t, 9000, 1300);
+    const th = list.find((p) => p.wCore > 2);
+    const lift = [480, 800, 1100].map((gh) => tf.sample(th.coreN, th.coreE, 1300, gh, air, t));
+    ok(`Mapped core holds lift over valley and ridge alike (t = ${t} s)`, lift.every((w) => w > 1), lift.map((w) => w.toFixed(1)).join(' / '));
+    clouds.setThermals(tf.nearby(0, 0, air, t, 18000, 1300), 0, 0);
+    const { base, top } = air.w.clouds.low;
+    for (const p of list) if (p.wCore > 2) { strong++; if (clouds.liquidAt(p.topE, p.topN, base + (top - base) * 0.2) > 0.5) marked++; }
+  }
+  ok('Every strong thermal wears a cumulus', strong > 10 && marked === strong, `${marked}/${strong}`);
+
+  clouds.setWeather(presetWeather('clear', 480));
+  const th = tf.nearby(0, 0, air, 120, 9000)[0];
+  const field = () => clouds.liquidAt(th.topE, th.topN, air.w.clouds.low.base + 200);
+  clouds.setThermals([], 0, 0); const before = field();
+  clouds.setThermals([th], 0, 0);
+  ok('Blue thermals leave the sky blue', field() === before);
+}
+
+// 1c. Mountain wave: standing bars of lift and sink behind a ridge, none on flat ground or in light wind
+{
+  const air = new Air();
+  air.set(presetWeather('wave', 480), 480);
+  const m = air.meanWind(2980), un = m.n / m.spd, ue = m.e / m.spd;
+  const along = (d, alt = 3000) => air.leeWave(un * d, ue * d, alt, 480);
+  air.terrain = { heightAt: () => 1900 };
+  ok('A plateau makes no wave', Math.abs(along(0)) < 1e-9);
+  air.terrain = { heightAt: (e, n) => 480 + 1800 * Math.exp(-(((e * ue + n * un) / 1500) ** 2)) };
+  const w = [];
+  for (let d = 1000; d < 14000; d += 50) w.push(along(d));
+  ok('Lee wave has usable lift and matching sink', Math.max(...w) > 2 && Math.min(...w) < -2, `${Math.max(...w).toFixed(1)} / ${Math.min(...w).toFixed(1)} m/s`);
+  const step = Math.max(...w.slice(1).map((v, i) => Math.abs(v - w[i])));
+  ok('Wave varies smoothly along track', step < 0.35, `max ${step.toFixed(2)} m/s per 50 m`);
+  const crest = 1000 + 50 * w.indexOf(Math.max(...w));
+  ok('Wave bar stays put as the glider climbs', along(crest, 2500) > 2 && along(crest, 5000) > 2);
+  air.set(presetWeather('clear', 480), 480);
+  ok('Light wind makes no wave', along(crest) === 0);
 }
 
 // 2. Winch Launch: accelerates ASK 21 off runway, climbs >260 m AGL, and auto-releases cleanly
@@ -173,6 +221,20 @@ function ok(name, cond, detail = '') {
   const loadedArrival = arrival(0, 0);
   gc.stf *= 1.25;
   ok('Changing selected speed changes the predicted arrival', arrival(0, 0) !== loadedArrival);
+
+  ok('Speed-to-fly is best glide in still air at MC 0, faster in sink, slower in lift',
+    Math.abs(speedToFlyRatio(0) - 1) < 1e-9 && speedToFlyRatio(2) > 1.3 && speedToFlyRatio(-0.5) < 0.95 && speedToFlyRatio(-20) === 0.82);
+  // brute force the same optimum from the polar itself
+  {
+    const p = ventus2.polar, vBest = p.vBestKmh / 3.6, ref = p.refMass || ventus2.mass.max * 0.88, demand = 2;
+    let best = 0, cost = Infinity;
+    for (let v = 20; v < 70; v += 0.01) {
+      const c = (gc.polarSink(ventus2, v, ref) + demand) / v;
+      if (c < cost) { cost = c; best = v; }
+    }
+    const got = vBest * speedToFlyRatio(demand / (vBest / p.ldMax));
+    ok('Speed-to-fly matches the polar optimum', Math.abs(got - best) < 0.1, `${(got * 3.6).toFixed(0)} km/h at MC 2`);
+  }
 
   const oldGeo = new Geo(46, 7);
   const nextGeo = new Geo(oldGeo.lat(0), oldGeo.lon(140001));

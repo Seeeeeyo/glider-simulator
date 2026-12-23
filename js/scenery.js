@@ -301,7 +301,7 @@ float cloudShade() {
   vec2 xz = vRel.xz + uCamXZ;
   float up = max(uLightDir.y, 0.06);
   vec2 sp = xz + uLightDir.xz * ((uLow.x + uLow.y) * 0.5 - vAlt) / up;
-  float shade = 1.0 - 0.78 * cloudCover(sp, uLow.z) * step(vAlt, uLow.x);
+  float shade = 1.0 - 0.78 * lowCloudCover(sp) * step(vAlt, uLow.x);
   return shade * (1.0 - 0.55 * cloudCover(sp * 0.37 + 9000.0, uMid.z));
 }`;
 
@@ -691,7 +691,7 @@ export class Scenery {
   photoOf(c) {
     const z = this.vt.info.maxZoom;
     const node = this.terrain.nodeAt(c.mx, c.my, z);
-    if (!node || !node.bitmap || node.z <= c.photoZ) return c.photo;
+    if (!node || !node.bitmap || node.photoMissing || node.z <= c.photoZ) return c.photo;
     const sh = z - node.z, size = 256 / 2 ** sh;
     const ctx = this.photoCtx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);

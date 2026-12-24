@@ -1270,7 +1270,7 @@ function buildGACockpit(def) {
   mats.push(compassMat);
 
   const flushTextures = makeTextureFlusher(canvasTexList);
-  let phase = 0;
+  let phase = 0, gaugeT = 0;
 
   return {
     group, interior, canopyOverlay, eye, gauges: g,
@@ -1284,27 +1284,31 @@ function buildGACockpit(def) {
       const units = d.units || 'metric';
       const fuelMax = (fm.def.mass && fm.def.mass.fuelMax) || 120;
 
-      phase ^= 1;
-      g.att.draw(ind);
-      if (phase) {
-        g.asi.draw(ind.ias, 0, units, 0);
-        g.alt.draw(ind.altInd, fm.kollsman, units);
-        g.hdg.draw(ind, (d.ap || d.autoFlight) && d.apHdg != null ? d.apHdg * D2R : null);
-        g.tach.draw(o.rpm, fm.fuel / fuelMax, 0);
-        g.vor.draw(d.nav);
-        compass.draw(d.ind ? d.ind.compass : o.heading);
-      } else {
-        g.tc.draw(ind.slip, ind.turnRate);
-        g.vsi.draw(ind.vsInd, 0, 0, units);
-        if (isAero) g.adf.draw(o.gLoad);
-        else g.adf.draw(d.nav);
-        annun.draw(d.ind, !!(d.pitotIce));
-        swStrip.draw(d.switches || {});
-        const kgToGal = 1 / 0.72 / 3.785;
-        if (d.ind) g.fuel.draw(d.ind.fuelL * kgToGal, d.ind.fuelR * kgToGal);
-        else g.fuel.draw(fm.fuel * kgToGal / 2, fm.fuel * kgToGal / 2);
-        g.oil.draw((o.oilT ?? 85) * 9 / 5 + 32, d.ind ? d.ind.oilP : (o.oilP ?? 70));
-        g.egt.draw(o.egt ?? 680, (o.fuelFlow || 0) * 3600 / 0.72 / 3.785);
+      gaugeT += dt;
+      const gaugeDue = gaugeT >= (this.gaugeGap || 0) - 0.002;
+      if (gaugeDue) {
+        gaugeT = 0; phase ^= 1;
+        g.att.draw(ind);
+        if (phase) {
+          g.asi.draw(ind.ias, 0, units, 0);
+          g.alt.draw(ind.altInd, fm.kollsman, units);
+          g.hdg.draw(ind, (d.ap || d.autoFlight) && d.apHdg != null ? d.apHdg * D2R : null);
+          g.tach.draw(o.rpm, fm.fuel / fuelMax, 0);
+          g.vor.draw(d.nav);
+          compass.draw(d.ind ? d.ind.compass : o.heading);
+        } else {
+          g.tc.draw(ind.slip, ind.turnRate);
+          g.vsi.draw(ind.vsInd, 0, 0, units);
+          if (isAero) g.adf.draw(o.gLoad);
+          else g.adf.draw(d.nav);
+          annun.draw(d.ind, !!(d.pitotIce));
+          swStrip.draw(d.switches || {});
+          const kgToGal = 1 / 0.72 / 3.785;
+          if (d.ind) g.fuel.draw(d.ind.fuelL * kgToGal, d.ind.fuelR * kgToGal);
+          else g.fuel.draw(fm.fuel * kgToGal / 2, fm.fuel * kgToGal / 2);
+          g.oil.draw((o.oilT ?? 85) * 9 / 5 + 32, d.ind ? d.ind.oilP : (o.oilP ?? 70));
+          g.egt.draw(o.egt ?? 680, (o.fuelFlow || 0) * 3600 / 0.72 / 3.785);
+        }
       }
       stack.draw(dt, d);
 
@@ -1426,7 +1430,7 @@ function buildJetCockpit(def) {
   interior.add(hotas);
 
   const flushTextures = makeTextureFlusher(canvasTexList);
-  let phase = 0;
+  let phase = 0, gaugeT = 0;
 
   return {
     group, interior, canopyOverlay, eye, gauges: g,
@@ -1440,20 +1444,24 @@ function buildJetCockpit(def) {
       const units = d.units || 'metric';
       const fuelMax = (fm.def.mass && fm.def.mass.fuelMax) || 3200;
 
-      phase ^= 1;
-      g.att.draw(ind);
-      if (phase) {
-        g.asi.draw(ind.ias, 0, units, o.mach || 0);
-        g.alt.draw(ind.altInd, fm.kollsman, units);
-        g.vor.draw(d.nav);
-        compass.draw(d.ind ? d.ind.compass : o.heading);
-      } else {
-        g.vsi.draw(ind.vsInd, 0, 0, units);
-        g.hdg.draw(ind, (d.ap || d.autoFlight) && d.apHdg != null ? d.apHdg * D2R : null);
-        g.tach.draw(o.rpm, fm.fuel / fuelMax, o.afterburner || 0);
-        g.g.draw(o.gLoad);
-        g.slip.draw(ind.slip, ind.turnRate);
-        annun.draw(d.ind, !!(d.pitotIce));
+      gaugeT += dt;
+      const gaugeDue = gaugeT >= (this.gaugeGap || 0) - 0.002;
+      if (gaugeDue) {
+        gaugeT = 0; phase ^= 1;
+        g.att.draw(ind);
+        if (phase) {
+          g.asi.draw(ind.ias, 0, units, o.mach || 0);
+          g.alt.draw(ind.altInd, fm.kollsman, units);
+          g.vor.draw(d.nav);
+          compass.draw(d.ind ? d.ind.compass : o.heading);
+        } else {
+          g.vsi.draw(ind.vsInd, 0, 0, units);
+          g.hdg.draw(ind, (d.ap || d.autoFlight) && d.apHdg != null ? d.apHdg * D2R : null);
+          g.tach.draw(o.rpm, fm.fuel / fuelMax, o.afterburner || 0);
+          g.g.draw(o.gLoad);
+          g.slip.draw(ind.slip, ind.turnRate);
+          annun.draw(d.ind, !!(d.pitotIce));
+        }
       }
       mfd.draw(dt, d);
 
@@ -1662,7 +1670,7 @@ export function buildCockpit(def = null) {
   yawAnchor.visible = !powered;
   canopyOverlay.add(yawAnchor);
 
-  let phase = 0, stringAng = 0, towPullAnim = 0;
+  let phase = 0, gaugeT = 0, stringAng = 0, towPullAnim = 0;
 
   return {
     group, interior, canopyOverlay, eye: EYE, gauges: g,
@@ -1705,19 +1713,23 @@ export function buildCockpit(def = null) {
 
       if (!interior.visible) return;
 
-      phase ^= 1;
-      g.vario.draw(powered ? ind.vsInd : (d.te ?? ind.vsInd), d.varioAvg || 0, d.netto || 0, units);
-      if (phase) {
-        g.asi.draw(ind.ias, d.stf || 0, units, o.mach || 0);
-        g.alt.draw(ind.altInd, fm.kollsman, units);
-        g.compass.draw(ind.compass ?? o.heading);
-      } else {
-        g.slip.draw(ind.slip, ind.turnRate);
-        if (powered) {
-          const fuelMax = (fm.def.mass && fm.def.mass.fuelMax) || 100;
-          g.g.draw(o.rpm, fm.fuel / fuelMax, o.afterburner || 0);
+      gaugeT += dt;
+      const gaugeDue = gaugeT >= (this.gaugeGap || 0) - 0.002;
+      if (gaugeDue) {
+        gaugeT = 0; phase ^= 1;
+        g.vario.draw(powered ? ind.vsInd : (d.te ?? ind.vsInd), d.varioAvg || 0, d.netto || 0, units);
+        if (phase) {
+          g.asi.draw(ind.ias, d.stf || 0, units, o.mach || 0);
+          g.alt.draw(ind.altInd, fm.kollsman, units);
+          g.compass.draw(ind.compass ?? o.heading);
         } else {
-          g.g.draw(o.gLoad);
+          g.slip.draw(ind.slip, ind.turnRate);
+          if (powered) {
+            const fuelMax = (fm.def.mass && fm.def.mass.fuelMax) || 100;
+            g.g.draw(o.rpm, fm.fuel / fuelMax, o.afterburner || 0);
+          } else {
+            g.g.draw(o.gLoad);
+          }
         }
       }
       xc.draw(dt, d);

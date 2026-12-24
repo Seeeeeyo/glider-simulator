@@ -20,6 +20,7 @@ import { AIRPORTS, resolveAirport, searchWorldPlaces, layoutRunways, pickRunway,
 import { ThermalField, ThermalVisuals, LaunchSystem, GlideComputer, THERMAL_PRESETS } from './soaring.js';
 import { SkyLife, IgcLogger } from './skylife.js';
 import { XcTask } from './xc-task.js';
+import { isTouchDevice, FrameGovernor } from './device.js';
 import { HardwareBridge } from './hardware.js';
 import { GooglePhotorealisticTiles, GOOGLE_PROXY_TOKEN, getSavedGoogleKey, saveGoogleKey, isGoogleKeyCleared } from './google-tiles.js';
 import { MultiplayerClient } from './multiplayer.js';
@@ -93,26 +94,38 @@ const sound = new Sound();
 const input = new Input(canvas);
 
 const storedUnits = (() => { try { return localStorage.getItem('units') || 'metric'; } catch (e) { return 'metric'; } })();
-const storedQuality = (() => { try { return localStorage.getItem('glider.quality') || 'ultra'; } catch (e) { return 'ultra'; } })();
+const touchDevice = isTouchDevice();
+document.body.classList.toggle('touch-device', touchDevice);
+const defaultQuality = touchDevice ? 'tablet' : 'ultra';
+// Older versions saved 'ultra' for everyone at startup, so on a tablet only a preset the pilot picked counts
+const storedQuality = (() => {
+  try { return ((!touchDevice || localStorage.getItem('glider.qualityPicked')) && localStorage.getItem('glider.quality')) || defaultQuality; } catch (e) { return defaultQuality; }
+})();
 
 const QUALITY_PRESETS = {
   ultra: {
     label: 'Ultra · Native 60–144 FPS',
     targetWidth: 2560, maxWidth: 3840, maxHeight: 2160, maxScale: 2.0,
-    cloudScale: 0.60, sharpness: 0.62, shadowSize: 2048, autoDowngrade: true,
+    cloudScale: 0.60, sharpness: 0.62, shadowSize: 2048,
     tiles: { errorTarget: 6.0, cacheBytes: Math.round(1.8 * 1024 * 1024 * 1024), dracoWorkers: 8, parseJobs: 10, downloadJobs: 32 },
   },
   high: {
     label: 'High · Crisp',
     targetWidth: 1920, maxWidth: 2560, maxHeight: 1600, maxScale: 1.5,
-    cloudScale: 0.50, sharpness: 0.45, shadowSize: 2048, autoDowngrade: true,
+    cloudScale: 0.50, sharpness: 0.45, shadowSize: 2048,
     tiles: { errorTarget: 10.0, cacheBytes: Math.round(1.0 * 1024 * 1024 * 1024), dracoWorkers: 6, parseJobs: 8, downloadJobs: 26 },
   },
   balanced: {
     label: 'Balanced · Max FPS',
     targetWidth: 1600, maxWidth: 1920, maxHeight: 1200, maxScale: 1.0,
-    cloudScale: 0.42, sharpness: 0.25, shadowSize: 1024, autoDowngrade: true,
+    cloudScale: 0.42, sharpness: 0.25, shadowSize: 1024,
     tiles: { errorTarget: 16.0, cacheBytes: 420 * 1024 * 1024, dracoWorkers: 4, parseJobs: 5, downloadJobs: 20 },
+  },
+  tablet: {
+    label: 'Tablet · Smooth & Cool',
+    targetWidth: 1280, maxWidth: 1600, maxHeight: 1200, maxScale: 1.25,
+    cloudScale: 0.36, sharpness: 0.45, shadowSize: 1024, samples: 2, gaugeHz: 30,
+    tiles: { errorTarget: 20.0, cacheBytes: 240 * 1024 * 1024, dracoWorkers: 2, parseJobs: 3, downloadJobs: 12 },
   },
 };
 
@@ -132,7 +145,7 @@ const S = {
   weatherMode: 'fair', weather: null, timeMode: 'noon', date: new Date(), startMode: 'demo',
   autoFlight: false, autoFlightT: 0, autoHintCooldown: 0,
   units: storedUnits === 'imperial' ? 'imperial' : 'metric',
-  quality: QUALITY_PRESETS[storedQuality] ? storedQuality : 'ultra',
+  quality: QUALITY_PRESETS[storedQuality] ? storedQuality : defaultQuality,
   dumpingBallast: false, starterT: 0,
   settled: false, hud: true, orbit: 0.55, chaseHdg: 0,
   flyby: null, lastTouch: 0, fade: 0.75, elapsed: 0, hint: false,
@@ -140,8 +153,9 @@ const S = {
 
 const cam = { e: 0, n: 0, u: 0 };
 const H = 1 / 240;
-let frames = 0, slowFrames = 0;
-let acc = 0, last = performance.now(), hudT = 0, hwUiT = 0, slowT = 0, frameAvg = 16;
+let frames = 0;
+const governor = new FrameGovernor();
+let acc = 0, last = performance.now(), hudT = 0, hwUiT = 0, frameAvg = 16;
 let pixelRatio = Math.max(window.devicePixelRatio || 1, 2.0);
 let needsResize = true;
 let pendingPixelRatio = null;
@@ -2137,10 +2151,16 @@ function computeQualityScale(q, w, h) {
   return Math.max(1.0, Math.min(dpr, cap));
 }
 
+function governedRatio(w = Math.max(1, canvas.clientWidth), h = Math.max(1, canvas.clientHeight)) {
+  const base = computeQualityScale(QUALITY_PRESETS[S.quality] || QUALITY_PRESETS.ultra, w, h);
+  return Math.max(Math.min(base, 0.6), base * governor.level);
+}
+
 function applyGraphicsQuality(id, announce = false) {
-  const key = QUALITY_PRESETS[id] ? id : 'ultra';
+  const key = QUALITY_PRESETS[id] ? id : defaultQuality;
   S.quality = key;
-  try { localStorage.setItem('glider.quality', key); } catch (e) {}
+  if (announce) { try { localStorage.setItem('glider.quality', key); localStorage.setItem('glider.qualityPicked', '1'); } catch (e) {} }
+  governor.reset();
   const q = QUALITY_PRESETS[key];
   if ($('qualitySel')) $('qualitySel').value = key;
 
@@ -2149,6 +2169,7 @@ function applyGraphicsQuality(id, announce = false) {
     cloudScale: isSoftwareGl ? 0.45 : q.cloudScale,
     sharpness: q.sharpness,
     shadowSize: isSoftwareGl ? 2048 : q.shadowSize,
+    samples: q.samples ?? 4,
   };
   pendingPixelRatio = null;
   needsResize = true;
@@ -2177,6 +2198,7 @@ function syncViewportSize() {
   if (pendingQuality) {
     pipeline.cloudScale = pendingQuality.cloudScale;
     pipeline.final.uniforms.uSharpness.value = pendingQuality.sharpness;
+    pipeline.setSamples(pendingQuality.samples);
     if (sunLight.shadow.mapSize.x !== pendingQuality.shadowSize) {
       sunLight.shadow.mapSize.set(pendingQuality.shadowSize, pendingQuality.shadowSize);
       if (sunLight.shadow.map) { sunLight.shadow.map.dispose(); sunLight.shadow.map = null; }
@@ -2184,9 +2206,8 @@ function syncViewportSize() {
     pendingQuality = null;
   }
 
-  const q = QUALITY_PRESETS[S.quality] || QUALITY_PRESETS.ultra;
   if (needsResize || sizeChanged) {
-    pixelRatio = computeQualityScale(q, w, h);
+    pixelRatio = governedRatio(w, h);
   } else if (pendingPixelRatio !== null) {
     pixelRatio = pendingPixelRatio;
   }
@@ -2398,9 +2419,10 @@ const camForward = new THREE.Vector3();
 let cloudFogSmooth = 0;
 
 function frame(now) {
-  const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
+  const realMs = now - last;
+  const dt = Math.max(0, Math.min(0.1, realMs / 1000));
   last = now;
-  frameAvg += (dt * 1000 - frameAvg) * 0.05;
+  if (realMs > 0 && realMs < 1000) frameAvg += (realMs - frameAvg) * 0.05;
   handleKeys();
   if (toastT > 0) { toastT -= dt; if (toastT <= 0) $('toast').classList.remove('on'); }
   if (unicomBannerT > 0) { unicomBannerT -= dt; if (unicomBannerT <= 0) $('unicomBanner').hidden = true; }
@@ -2410,15 +2432,8 @@ function frame(now) {
   }
   if (!S.terrain || !S.weather || !fm) return;
 
-  slowT += dt; frames++;
-  if (dt > 0.028 && dt < 0.09) slowFrames++;
-  if (slowT > 4) {
-    const q = QUALITY_PRESETS[S.quality] || QUALITY_PRESETS.ultra;
-    if (q.autoDowngrade && !RECORD && frames > 40 && slowFrames > frames * 0.8 && pixelRatio > 0.85) {
-      pendingPixelRatio = Math.max(0.85, pixelRatio - 0.2);
-    }
-    slowT = 0; frames = 0; slowFrames = 0;
-  }
+  frames++;
+  if (!RECORD && governor.frame(realMs) !== null) pendingPixelRatio = governedRatio();
   syncViewportSize();
   const o = fm.out, c = fm.ctl;
   const flying = S.mode === 'fly' && !S.paused;
@@ -2631,6 +2646,7 @@ function frame(now) {
     : (c.spoiler > 0.05 ? `BRK ${Math.round(c.spoiler * 100)}` : (S.def.wing.flap ? `FLP ${Math.round(o.flapPos * 14)}°` : 'CLEAN'));
 
   const ilsNow = dep ? computeIlsDeviation(fm, dep) : null;
+  cockpit.gaugeGap = 1 / ((QUALITY_PRESETS[S.quality] || {}).gaugeHz || 1000);
   cockpit.update(dt, fm, {
     heading: o.heading, e: fm.pos[1], n: fm.pos[0], runways: S.runways, dep,
     range: Math.max(4500, homeDistM * 1.15),

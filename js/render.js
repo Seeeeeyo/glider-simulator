@@ -140,7 +140,7 @@ export class Pipeline {
     this.rtScene = new THREE.WebGLRenderTarget(4, 4, { ...hdr, depthBuffer: true });
     this.rtCloud = new THREE.WebGLRenderTarget(4, 4, { ...hdr, depthBuffer: false });
     this.rtComp = new THREE.WebGLRenderTarget(4, 4, { ...hdr, depthBuffer: true, samples: maxSamples });
-    this.msaaSamples = maxSamples;
+    this.msaaSamples = this.maxSamples = maxSamples;
     this._lockMsaaRenderbuffer();
     this.composite = new THREE.ShaderMaterial({
       vertexShader: QUAD_VERT, fragmentShader: COMPOSITE, depthTest: false, depthWrite: false, blending: THREE.NoBlending, toneMapped: false,
@@ -187,6 +187,13 @@ export class Pipeline {
     if (this.r.properties && this.msaaSamples > 0) {
       this.r.properties.get(this.rtComp).__useRenderToTexture = false;
     }
+  }
+  setSamples(n) {
+    const samples = Math.min(n, this.maxSamples);
+    if (samples === this.msaaSamples) return;
+    this.msaaSamples = this.rtComp.samples = samples;
+    this.rtComp.dispose();
+    this._lockMsaaRenderbuffer();
   }
   setQuality({ cloudScale = 0.72, sharpness = 0.68 } = {}) {
     this.cloudScale = cloudScale;
